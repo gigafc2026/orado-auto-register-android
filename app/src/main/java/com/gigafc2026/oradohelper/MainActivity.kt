@@ -1,0 +1,527 @@
+package com.gigafc2026.oradohelper
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.app.TimePickerDialog
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Bundle
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class MainActivity : Activity() {
+
+    private lateinit var config: AppConfig
+    private lateinit var container: LinearLayout
+
+    private val bg = Color.parseColor("#0B1020")
+    private val cardBg = Color.parseColor("#151C2E")
+    private val line = Color.parseColor("#27324B")
+    private val textColor = Color.parseColor("#E6EBF5")
+    private val muted = Color.parseColor("#93A1BB")
+    private val accent = Color.parseColor("#3B82F6")
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+        container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(18), dp(14), dp(40))
+            setBackgroundColor(bg)
+        }
+        setContentView(ScrollView(this).apply {
+            addView(container)
+            setBackgroundColor(bg)
+        })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        config = Store.load(this)
+        render()
+    }
+
+    // ---------------------------------------------------------------- render
+
+    private fun render() {
+        container.removeAllViews()
+        container.addView(header())
+        container.addView(accessibilityCard())
+        container.addView(schedulerCard())
+        container.addView(accountsCard())
+        container.addView(flowsCard())
+        container.addView(schedulesCard())
+        container.addView(runsCard())
+        container.addView(settingsCard())
+    }
+
+    private fun header(): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(TextView(this@MainActivity).apply {
+            text = "Orado Auto Helper"
+            setTextColor(textColor)
+            textSize = 21f
+        })
+        addView(TextView(this@MainActivity).apply {
+            text = "Login & pendaftaran turnamen otomatis di aplikasi ORADO"
+            setTextColor(muted)
+            textSize = 12f
+        })
+        setPadding(0, 0, 0, dp(12))
+    }
+
+    private fun accessibilityCard(): View {
+        val enabled = AutoService.isEnabled(this)
+        return card("Layanan aksesibilitas").apply {
+            addView(small(if (enabled) "Aktif — siap menjalankan skenario" else "Belum aktif — wajib diaktifkan", !enabled))
+            val row = horizontal()
+            row.addView(action("Buka Setelan") { AutoService.openAccessibilitySettings(this@MainActivity) })
+            row.addView(ghost("Buka ORADO") {
+                val service = AutoService.instance
+                if (service == null || !service.launchApp(config.targetPackage)) {
+                    toast("Aplikasi ${config.targetPackage} tidak ditemukan")
+                }
+            })
+            addView(row)
+        }
+    }
+
+    private fun schedulerCard(): View {
+        val active = SchedulerService.running
+        return card("Penjadwal").apply {
+            addView(small(if (active) "Berjalan — memeriksa jadwal tiap 20 detik" else "Berhenti", !active))
+            val row = horizontal()
+            if (active) {
+                row.addView(ghost("Hentikan") {
+                    SchedulerService.stop(this@MainActivity)
+                    toast("Penjadwal dihentikan")
+                    render()
+                })
+            } else {
+                row.addView(action("Mulai penjadwal") {
+                    if (!AutoService.isEnabled(this@MainActivity)) {
+                        toast("Aktifkan layanan aksesibilitas dulu")
+                    } else {
+                        SchedulerService.start(this@MainActivity)
+                        toast("Penjadwal berjalan")
+                        render()
+                    }
+                })
+            }
+            addView(row)
+        }
+    }
+
+    private fun accountsCard(): View = card("Akun (${config.accounts.size})").apply {
+        if (config.accounts.isEmpty()) {
+            addView(small("Belum ada akun. Tambahkan akun ORADO yang Anda miliki."))
+        }
+        config.accounts.forEach { account ->
+            val row = horizontal()
+            row.addView(TextView(this@MainActivity).apply {
+                text = "${account.label}\n${account.username}"
+                setTextColor(textColor)
+                textSize = 13f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(ghost("Hapus") {
+                config.accounts.removeAll { it.id == account.id }
+                config.schedules.removeAll { it.accountId == account.id }
+                Store.save(this@MainActivity, config)
+                render()
+            })
+            addView(row)
+        }
+        addView(action("+ Tambah akun") { accountDialog() })
+    }
+
+    private fun flowsCard(): View = card("Skenario").apply {
+        addView(small("Rekam langkah sekali, lalu jalankan otomatis sesuai jadwal. Klik direkam sebagai posisi layar 0–1, jadi tetap proporsional."))
+        config.flows.forEach { flow ->
+            val row = horizontal()
+            row.addView(TextView(this@MainActivity).apply {
+                text = "${flow.name}\n${flow.steps.size} langkah"
+                setTextColor(textColor)
+                textSize = 13f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(ghost("Rekam") { startRecording(flow) })
+            row.addView(ghost("Lihat") { showSteps(flow) })
+            if (flow.steps.isNotEmpty()) {
+                row.addView(ghost("Kosongkan") {
+                    flow.steps.clear()
+                    Store.save(this@MainActivity, config)
+                    render()
+                })
+            }
+            addView(row)
+        }
+    }
+
+    private fun schedulesCard(): View = card("Jadwal (${config.schedules.size})").apply {
+        if (config.schedules.isEmpty()) {
+            addView(small("Belum ada jadwal. Satu jadwal terikat ke satu akun."))
+        }
+        config.schedules.forEach { schedule ->
+            val account = config.accounts.firstOrNull { it.id == schedule.accountId }
+            val row = horizontal()
+            row.addView(TextView(this@MainActivity).apply {
+                text = "${schedule.label}\n${account?.label ?: "(akun dihapus)"} · ${schedule.timeText()} · ${schedule.daysText()}"
+                setTextColor(textColor)
+                textSize = 12.5f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(CheckBox(this@MainActivity).apply {
+                isChecked = schedule.enabled
+                setOnCheckedChangeListener { _, checked ->
+                    schedule.enabled = checked
+                    Store.save(this@MainActivity, config)
+                }
+            })
+            row.addView(ghost("Jalankan") {
+                if (account == null) {
+                    toast("Akun untuk jadwal ini sudah dihapus")
+                } else {
+                    runAccount(account, "manual")
+                }
+            })
+            row.addView(ghost("Hapus") {
+                config.schedules.removeAll { it.id == schedule.id }
+                Store.save(this@MainActivity, config)
+                render()
+            })
+            addView(row)
+        }
+        addView(action("+ Tambah jadwal") { scheduleDialog() })
+    }
+
+    private fun runsCard(): View = card("Riwayat").apply {
+        if (config.runs.isEmpty()) {
+            addView(small("Belum ada eksekusi."))
+        }
+        config.runs.take(6).forEach { run ->
+            val row = horizontal()
+            row.addView(TextView(this@MainActivity).apply {
+                val time = SimpleDateFormat("dd MMM HH:mm", Locale("id", "ID")).format(Date(run.startedAt))
+                text = "$time · ${run.accountLabel}\n${if (run.status == "ok") "berhasil" else "gagal: ${run.message}"}"
+                setTextColor(if (run.status == "ok") Color.parseColor("#86EFAC") else Color.parseColor("#FCA5A5"))
+                textSize = 12f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(ghost("Log") {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Log ${run.accountLabel}")
+                    .setMessage(run.lines.joinToString("\n"))
+                    .setPositiveButton("Tutup", null)
+                    .show()
+            })
+            addView(row)
+        }
+    }
+
+    private fun settingsCard(): View = card("Setelan").apply {
+        addView(small("Aplikasi target: ${config.targetPackage} · jeda antar langkah ${config.tapDelayMs} ms"))
+        addView(ghost("Ubah setelan") {
+            val layout = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(8), dp(16), dp(0))
+            }
+            val packageInput = EditText(this@MainActivity).apply {
+                setText(config.targetPackage)
+                hint = "id.co.orado"
+                setTextColor(textColor)
+            }
+            val delayInput = EditText(this@MainActivity).apply {
+                setText(config.tapDelayMs.toString())
+                hint = "400"
+                inputType = InputType.TYPE_CLASS_NUMBER
+                setTextColor(textColor)
+            }
+            layout.addView(label("Paket aplikasi target"))
+            layout.addView(packageInput)
+            layout.addView(label("Jeda antar langkah (ms)"))
+            layout.addView(delayInput)
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("Setelan")
+                .setView(ScrollView(this@MainActivity).apply { addView(layout) })
+                .setPositiveButton("Simpan") { _, _ ->
+                    config.targetPackage = packageInput.text.toString().ifBlank { "id.co.orado" }
+                    config.tapDelayMs = delayInput.text.toString().toLongOrNull() ?: 400L
+                    Store.save(this@MainActivity, config)
+                    render()
+                }
+                .setNegativeButton("Batal", null)
+                .show()
+        })
+    }
+
+    // ---------------------------------------------------------------- aksi
+
+    private fun runAccount(account: Account, trigger: String) {
+        if (!AutoService.isEnabled(this)) {
+            toast("Aktifkan layanan aksesibilitas dulu")
+            return
+        }
+        toast("Menjalankan ${account.label}…")
+        Runner.run(this, account, trigger) { _ ->
+            runOnUiThread { render() }
+        }
+    }
+
+    private fun startRecording(flow: Flow) {
+        val service = AutoService.instance
+        if (service == null) {
+            toast("Aktifkan layanan aksesibilitas dulu")
+            return
+        }
+        toast("Panel rekam muncul di layar")
+        RecorderOverlay(service, flow) {
+            config = Store.load(this)
+            render()
+        }.show()
+    }
+
+    private fun showSteps(flow: Flow) {
+        if (flow.steps.isEmpty()) {
+            toast("Belum ada langkah pada ${flow.name}")
+            return
+        }
+        val labels = flow.steps.mapIndexed { index, step -> "${index + 1}. ${step.describe()}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(flow.name)
+            .setItems(labels) { _, index ->
+                AlertDialog.Builder(this)
+                    .setTitle("Hapus langkah ${index + 1}?")
+                    .setMessage(flow.steps[index].describe())
+                    .setPositiveButton("Hapus") { _, _ ->
+                        flow.steps.removeAt(index)
+                        Store.save(this, config)
+                        render()
+                    }
+                    .setNegativeButton("Batal", null)
+                    .show()
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    private fun accountDialog() {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(0))
+        }
+        val labelInput = EditText(this).apply { hint = "Akun utama"; setTextColor(textColor) }
+        val userInput = EditText(this).apply { hint = "username / email"; setTextColor(textColor) }
+        val passInput = EditText(this).apply {
+            hint = "password"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextColor(textColor)
+        }
+        layout.addView(label("Label"))
+        layout.addView(labelInput)
+        layout.addView(label("Username"))
+        layout.addView(userInput)
+        layout.addView(label("Password"))
+        layout.addView(passInput)
+        layout.addView(small("Password hanya disimpan di penyimpanan privat aplikasi ini."))
+
+        AlertDialog.Builder(this)
+            .setTitle("Akun baru")
+            .setView(ScrollView(this).apply { addView(layout) })
+            .setPositiveButton("Simpan") { _, _ ->
+                val label = labelInput.text.toString().ifBlank { "Akun ${config.accounts.size + 1}" }
+                config.accounts.add(
+                    Account(
+                        id = Store.newId("acc"),
+                        label = label,
+                        username = userInput.text.toString().trim(),
+                        password = passInput.text.toString()
+                    )
+                )
+                Store.save(this, config)
+                render()
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun scheduleDialog() {
+        if (config.accounts.isEmpty()) {
+            toast("Tambah akun dulu")
+            return
+        }
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(0))
+        }
+        val labelInput = EditText(this).apply { hint = "Turnamen malam"; setTextColor(textColor) }
+        val spinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                config.accounts.map { "${it.label} · ${it.username}" }
+            )
+        }
+        var hour = 19
+        var minute = 55
+        val timeButton = Button(this).apply {
+            text = String.format(Locale.getDefault(), "Jam: %02d:%02d", hour, minute)
+            setOnClickListener {
+                TimePickerDialog(
+                    this@MainActivity,
+                    { _, h, m ->
+                        hour = h
+                        minute = m
+                        text = String.format(Locale.getDefault(), "Jam: %02d:%02d", h, m)
+                    },
+                    hour,
+                    minute,
+                    true
+                ).show()
+            }
+        }
+
+        val daysRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val names = listOf("Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab")
+        val checks = mutableListOf<CheckBox>()
+        names.forEachIndexed { index, name ->
+            val box = CheckBox(this).apply {
+                text = name
+                isChecked = true
+                textSize = 11f
+                setTextColor(textColor)
+            }
+            checks.add(box)
+            daysRow.addView(box)
+        }
+
+        layout.addView(label("Nama jadwal"))
+        layout.addView(labelInput)
+        layout.addView(label("Akun"))
+        layout.addView(spinner)
+        layout.addView(timeButton)
+        layout.addView(label("Hari"))
+        layout.addView(daysRow)
+        layout.addView(small("Waktu mengikuti zona waktu perangkat. Toleransi keterlambatan ${config.catchUpMinutes} menit."))
+
+        AlertDialog.Builder(this)
+            .setTitle("Jadwal baru")
+            .setView(ScrollView(this).apply { addView(layout) })
+            .setPositiveButton("Simpan") { _, _ ->
+                val days = checks.mapIndexedNotNull { index, box -> if (box.isChecked) index else null }.toMutableList()
+                if (days.isEmpty()) {
+                    toast("Pilih minimal satu hari")
+                    return@setPositiveButton
+                }
+                val account = config.accounts[spinner.selectedItemPosition]
+                config.schedules.add(
+                    Schedule(
+                        id = Store.newId("sch"),
+                        label = labelInput.text.toString().ifBlank { "Jadwal" },
+                        accountId = account.id,
+                        hour = hour,
+                        minute = minute,
+                        days = days
+                    )
+                )
+                Store.save(this, config)
+                render()
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    // ---------------------------------------------------------------- bantu
+
+    private fun card(titleText: String): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = GradientDrawable().apply {
+            setColor(cardBg)
+            cornerRadius = dp(12).toFloat()
+            setStroke(1, line)
+        }
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(12) }
+        addView(TextView(this@MainActivity).apply {
+            text = titleText
+            setTextColor(textColor)
+            textSize = 15f
+            setPadding(0, 0, 0, dp(6))
+        })
+    }
+
+    private fun horizontal(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, dp(4), 0, dp(4))
+    }
+
+    private fun small(text: String, warning: Boolean = false): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(if (warning) Color.parseColor("#FDE68A") else muted)
+        textSize = 12f
+        setPadding(0, 0, 0, dp(6))
+    }
+
+    private fun label(text: String): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(muted)
+        textSize = 11.5f
+        setPadding(0, dp(8), 0, 0)
+    }
+
+    private fun action(text: String, onClick: () -> Unit): Button = Button(this).apply {
+        this.text = text
+        textSize = 12.5f
+        setTextColor(Color.WHITE)
+        background = GradientDrawable().apply {
+            setColor(accent)
+            cornerRadius = dp(8).toFloat()
+        }
+        setOnClickListener { onClick() }
+        minWidth = 0
+        minimumWidth = 0
+        setPadding(dp(12), dp(4), dp(12), dp(4))
+    }
+
+    private fun ghost(text: String, onClick: () -> Unit): Button = Button(this).apply {
+        this.text = text
+        textSize = 12.5f
+        setTextColor(textColor)
+        background = GradientDrawable().apply {
+            setColor(Color.parseColor("#1C2740"))
+            cornerRadius = dp(8).toFloat()
+            setStroke(1, line)
+        }
+        setOnClickListener { onClick() }
+        minWidth = 0
+        minimumWidth = 0
+        setPadding(dp(10), dp(4), dp(10), dp(4))
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+}
