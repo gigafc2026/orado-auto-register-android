@@ -292,10 +292,35 @@ class MainActivity : Activity() {
             return
         }
         toast("Panel rekam muncul di layar")
-        RecorderOverlay(service, flow) {
-            config = Store.load(this)
-            render()
-        }.show()
+        RecorderOverlay(service, flow) { recorded -> saveRecording(flow, recorded) }.show()
+    }
+
+    /**
+     * Menyimpan hasil rekaman ke berkas konfigurasi.
+     *
+     * Runner dan SchedulerService membaca konfigurasi lewat Store.load(), jadi
+     * langkah wajib ditulis ke disk — bukan hanya ke objek Flow di memori.
+     */
+    private fun saveRecording(flow: Flow, recorded: List<Step>) {
+        if (recorded.isNotEmpty()) {
+            val fresh = Store.load(this)
+            val target = fresh.flows.firstOrNull { it.id == flow.id }
+            if (target == null) {
+                toast("Skenario ${flow.name} tidak ditemukan — rekaman dibuang")
+            } else {
+                target.steps.clear()
+                target.steps.addAll(recorded)
+                val saved = runCatching { Store.save(this, fresh) }.isSuccess
+                if (saved) {
+                    toast("${recorded.size} langkah tersimpan ke ${target.name}")
+                } else {
+                    toast("Gagal menulis konfigurasi ke penyimpanan")
+                }
+            }
+        }
+        // Baca ulang dari disk agar tampilan mencerminkan isi yang benar-benar tersimpan.
+        config = Store.load(this)
+        render()
     }
 
     private fun showSteps(flow: Flow) {

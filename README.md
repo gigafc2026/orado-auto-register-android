@@ -133,6 +133,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## Riwayat versi
 
+- **1.2** — Memperbaiki rekaman skenario yang tidak tersimpan. Tombol **Simpan** hanya menulis langkah
+  ke objek di memori, sedangkan kartu Skenario memuat ulang konfigurasi dari berkas sehingga hasil
+  rekaman hilang; kini hasil rekaman ditulis ke `config.json` lebih dulu. Karena Runner dan penjadwal
+  juga membaca dari berkas, skenario yang direkam baru sekarang benar-benar ikut dijalankan.
 - **1.1** — Memperbaiki crash saat menekan tombol **Ketik** di panel rekam. Dialog bawaan Android tidak
   bisa ditampilkan dari layanan aksesibilitas (konteks Service tanpa window token → `BadTokenException`),
   sehingga isian teks kini berupa kartu overlay yang mampu menerima fokus, dengan tombol cepat

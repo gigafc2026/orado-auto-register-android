@@ -33,7 +33,7 @@ import android.widget.Toast
 class RecorderOverlay(
     private val service: AutoService,
     private val flow: Flow,
-    private val onClose: () -> Unit
+    private val onSave: (List<Step>) -> Unit
 ) {
 
     private val windowManager = service.getSystemService(WindowManager::class.java)
@@ -263,12 +263,11 @@ class RecorderOverlay(
         disarmCapture()
         panelView?.let { view -> runCatching { windowManager.removeView(view) } }
         panelView = null
-        if (!discard && steps.isNotEmpty()) {
-            flow.steps.clear()
-            flow.steps.addAll(steps)
-            toast("${steps.size} langkah tersimpan ke \"${flow.name}\"")
-        }
-        onClose()
+
+        // Hasil rekaman hanya dilaporkan ke pemanggil; penulisan ke disk dilakukan
+        // MainActivity. Jangan menulis langsung ke objek flow di memori, karena
+        // konfigurasi selalu dibaca ulang dari berkas dan perubahan itu akan hilang.
+        onSave(if (discard) emptyList() else steps.toList())
     }
 
     private fun smallButton(label: String, action: () -> Unit): Button =
