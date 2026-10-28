@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -19,8 +20,10 @@ import java.util.Locale
  * Penjadwal pendaftaran turnamen.
  *
  * Alur:
- * 1. 1 menit sebelum jadwal, aplikasi ORADO dibuka/dipanaskan supaya tidak ada
- *    waktu terpakai untuk membuka aplikasi saat jadwal tiba.
+ * 1. 1 menit sebelum jadwal, layar dibangunkan (wakelock + WakeActivity) dan
+ *    keyguard ditutup, lalu ORADO dibuka/dipanaskan. Tanpa langkah ini, saat
+ *    layar mati atau terkunci Android menahan ORADO di belakang keyguard dan
+ *    ketukan aksesibilitas tidak pernah sampai.
  * 2. Tepat pada jam jadwal (presisi detik), flow "Daftar turnamen" dijalankan.
  * 3. Bila klik pertama baru bisa dikirim lebih dari `registerToleranceSeconds`
  *    (2 detik) setelah jadwal, pendaftaran dibatalkan dan dicatat "terlambat";
@@ -44,6 +47,9 @@ class SchedulerService : Service() {
 
         /** Batas umur jadwal lewat untuk dicatat sebagai terlewat (turnamen penuh ±15 dtk). */
         private const val STALE_AFTER_MS = 15_000L
+
+        /** Batas waktu wakelock layar; dilepas lebih awal setelah pendaftaran selesai. */
+        private const val WAKE_TIMEOUT_MS = 240_000L
 
         @Volatile
         var running: Boolean = false
@@ -86,6 +92,7 @@ class SchedulerService : Service() {
     @Volatile
     private var alive = false
     private var planner: Thread? = null
+    private var screenLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -109,6 +116,7 @@ class SchedulerService : Service() {
         planner?.interrupt()
         planner = null
         running = false
+        releaseWake()
         super.onDestroy()
     }
 
@@ -159,9 +167,9 @@ class SchedulerService : Service() {
                 if (now < targetAt) {
                     if (!slot.prewarmed) {
                         slot.prewarmed = true
-                        val service = AutoService.instance
-                        val opened = service?.launchApp(config.targetPackage) ?: false
-                        Log.i(TAG, "prewarm ${schedule.label}: buka ${config.targetPackage} = $opened")
+                        wakeScreen()
+                        WakeActivity.launch(this, config.targetPackage)
+                        Log.i(TAG, "prewarm ${schedule.label}: bangunkan layar + buka ${config.targetPackage}")
                         setStatus("Menyiapkan ORADO untuk ${account.label} (${schedule.timeText()})")
                     }
                     continue
@@ -235,7 +243,36 @@ class SchedulerService : Service() {
         Log.i(TAG, entry.message)
     }
 
+    /**
+     * Menyalakan layar walau perangkat sedang tidur. Flag ACQUIRE_CAUSES_WAKEUP
+     * sudah deprecated sejak API 17 tetapi masih berfungsi, dan tidak ada
+     * alternatifnya dari dalam Service: window flag hanya berlaku untuk Activity.
+     * Wakelock dilepas setelah pendaftaran selesai atau setelah [WAKE_TIMEOUT_MS].
+     */
+    private fun wakeScreen() {
+        if (screenLock?.isHeld == true) return
+        runCatching {
+            val power = getSystemService(PowerManager::class.java)
+            @Suppress("DEPRECATION")
+            val lock = power.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                    PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                    PowerManager.ON_AFTER_RELEASE,
+                "OradoAuto:register"
+            )
+            lock.acquire(WAKE_TIMEOUT_MS)
+            screenLock = lock
+        }.onFailure { Log.e(TAG, "wakelock: ${it.message}") }
+    }
+
+    private fun releaseWake() {
+        runCatching { screenLock?.takeIf { it.isHeld }?.release() }
+            .onFailure { Log.e(TAG, "lepas wakelock: ${it.message}") }
+        screenLock = null
+    }
+
     private fun onRunFinished(entry: RunEntry) {
+        releaseWake()
         val text = when (entry.status) {
             "ok" -> "Pendaftaran ${entry.accountLabel} selesai"
             "late" -> "${entry.accountLabel} dilewati: ${entry.message}"

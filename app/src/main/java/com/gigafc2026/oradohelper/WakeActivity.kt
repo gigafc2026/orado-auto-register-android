@@ -1,0 +1,115 @@
+package com.gigafc2026.oradohelper
+
+import android.app.Activity
+import android.app.KeyguardManager
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.WindowManager
+
+/**
+ * Pembuka layar sebelum ORADO dijalankan.
+ *
+ * Saat layar mati atau perangkat terkunci, `startActivity` tetap berhasil tetapi
+ * Android menahan jendela ORADO di belakang keyguard: tidak ada satu pun ketukan
+ * aksesibilitas yang sampai ke ORADO, sehingga pendaftaran gagal tanpa pesan.
+ *
+ * Activity transparan ini:
+ * 1. meminta layar menyala (`setTurnScreenOn`),
+ * 2. menampilkan diri di atas keyguard (`setShowWhenLocked`),
+ * 3. meminta keyguard ditutup (`requestDismissKeyguard`) — berhasil otomatis bila
+ *    kunci layar hanya "Geser"/tanpa kunci; bila perangkat memakai PIN/pola/sidik
+ *    jari, Android menampilkan layar kunci dan hanya pengguna yang bisa membukanya,
+ * 4. membuka paket target lalu menutup diri.
+ *
+ * Judul dokumen: hanya jendela aplikasi, tidak ada UI yang terlihat pengguna.
+ */
+class WakeActivity : Activity() {
+
+    companion object {
+        private const val TAG = "OradoAuto"
+        private const val EXTRA_PACKAGE = "target_package"
+
+        /** Jeda sebelum activity dilepas agar layar sempat stabil. */
+        private const val HOLD_MS = 1_200L
+
+        fun launch(context: Context, targetPackage: String) {
+            val intent = Intent(context, WakeActivity::class.java)
+                .putExtra(EXTRA_PACKAGE, targetPackage)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            runCatching { context.startActivity(intent) }
+                .onFailure { Log.e(TAG, "WakeActivity gagal dibuka: ${it.message}") }
+        }
+    }
+
+    private var opened = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        val target = intent.getStringExtra(EXTRA_PACKAGE)
+            .orEmpty()
+            .ifEmpty { runCatching { Store.load(this).targetPackage }.getOrDefault("") }
+
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        if (keyguard != null && keyguard.isKeyguardLocked) {
+            Log.i(TAG, "keyguard terkunci (aman=${keyguard.isDeviceLocked}) — minta dibuka")
+            keyguard.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
+                override fun onDismissSucceeded() = openTarget(target)
+                override fun onDismissError() = openTarget(target)
+                override fun onDismissCancelled() = openTarget(target)
+            })
+            // Jaring pengaman: bila callback tidak pernah datang, tetap buka target.
+            Handler(Looper.getMainLooper()).postDelayed({ openTarget(target) }, HOLD_MS)
+            return
+        }
+
+        openTarget(target)
+    }
+
+    private fun openTarget(target: String) {
+        if (opened) return
+        opened = true
+
+        if (target.isEmpty()) {
+            Log.e(TAG, "paket target kosong")
+            finish()
+            return
+        }
+
+        val launchIntent = packageManager.getLaunchIntentForPackage(target)
+        if (launchIntent == null) {
+            Log.e(TAG, "paket $target tidak ditemukan")
+            finish()
+            return
+        }
+
+        launchIntent.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+        )
+        runCatching { startActivity(launchIntent) }
+            .onFailure { Log.e(TAG, "buka $target gagal: ${it.message}") }
+
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        if (keyguard?.isKeyguardLocked == true) {
+            Log.w(TAG, "perangkat masih terkunci saat $target dibuka — ketukan mungkin tidak sampai")
+        }
+        Handler(Looper.getMainLooper()).postDelayed({ finish() }, HOLD_MS)
+    }
+}

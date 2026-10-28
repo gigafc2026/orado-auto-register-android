@@ -1,5 +1,6 @@
 package com.gigafc2026.oradohelper
 
+import android.app.KeyguardManager
 import android.content.Context
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -93,11 +94,22 @@ object Runner {
                     log("DILEWATI: $message")
                 } else {
                     if (!alreadyPrewarmed) {
-                        log("membuka $targetPackage")
-                        if (!service.launchApp(targetPackage)) {
+                        log("membangunkan layar lalu membuka $targetPackage")
+                        if (appContext.packageManager.getLaunchIntentForPackage(targetPackage) == null) {
                             throw IllegalStateException("Aplikasi $targetPackage tidak bisa dibuka")
                         }
-                        Thread.sleep(1_500)
+                        WakeActivity.launch(appContext, targetPackage)
+                        Thread.sleep(2_000)
+                    }
+
+                    val keyguard = appContext.getSystemService(KeyguardManager::class.java)
+                    if (keyguard?.isKeyguardLocked == true) {
+                        val detail = if (keyguard.isDeviceLocked) {
+                            " dengan PIN/pola/sidik jari — ketukan tidak akan sampai ke ORADO"
+                        } else {
+                            " — coba buka kuncinya"
+                        }
+                        log("PERINGATAN: perangkat masih terkunci$detail")
                     }
 
                     val lateAfterSettle = System.currentTimeMillis() - targetAt

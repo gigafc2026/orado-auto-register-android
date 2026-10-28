@@ -94,9 +94,11 @@ class MainActivity : Activity() {
             val row = horizontal()
             row.addView(action("Buka Setelan") { AutoService.openAccessibilitySettings(this@MainActivity) })
             row.addView(ghost("Buka ORADO") {
-                val service = AutoService.instance
-                if (service == null || !service.launchApp(config.targetPackage)) {
+                if (packageManager.getLaunchIntentForPackage(config.targetPackage) == null) {
                     toast("Aplikasi ${config.targetPackage} tidak ditemukan")
+                } else {
+                    // Lewat WakeActivity agar layar ikut dinyalakan bila sedang mati/terkunci.
+                    WakeActivity.launch(this@MainActivity, config.targetPackage)
                 }
             })
             addView(row)
@@ -470,7 +472,7 @@ class MainActivity : Activity() {
         layout.addView(secondInput)
         layout.addView(label("Hari"))
         layout.addView(daysRow)
-        layout.        addView(small("Waktu mengikuti zona waktu perangkat hingga detik. ORADO dibuka 1 menit sebelum jadwal, lalu daftar diklik tepat pada jam jadwal; lewat ${config.registerToleranceSeconds} detik pendaftaran dilewati."))
+        layout.addView(small("Waktu mengikuti zona waktu perangkat hingga detik. Layar dibangunkan dan kunci layar dibuka otomatis 1 menit sebelum jadwal, lalu ORADO dibuka dan tombol daftar diklik tepat pada jam jadwal; lewat ${config.registerToleranceSeconds} detik pendaftaran dilewati. Kunci layar PIN/pola/sidik jari tidak bisa dibuka aplikasi — gunakan kunci \"Geser\" atau buka sendiri sebelum jadwal."))
 
         AlertDialog.Builder(this)
             .setTitle("Jadwal baru")

@@ -73,11 +73,11 @@ karena turnamen penuh dalam hitungan detik; tanpa presisi detik, klik bisa menda
 
 ### 5. Nyalakan penjadwal
 
-Kartu **Penjadwal** → **Mulai penjadwal**. Layanan latar depan memantau jadwal **tiap 200 ms**:
+Kartu **Penjadwal** → **Mulai penjadwal**. Layanan latar depan memantau jadwal **tiap 100 ms**:
 
 | Waktu | Yang terjadi |
 | --- | --- |
-| jadwal − 1 menit | Aplikasi ORADO dibuka/dipanaskan agar tidak ada waktu terpakai saat jadwal tiba |
+| jadwal − 1 menit | Layar **dibangunkan** (wakelock), kunci layar **ditutup**, lalu ORADO dibuka/dipanaskan agar tidak ada waktu terpakai saat jadwal tiba |
 | tepat jam:menit:detik jadwal | Flow **Daftar turnamen** dijalankan (pemeriksaan tiap 100 ms) |
 | jadwal + 0…2 detik | Masih dianggap tepat waktu, klik tetap dikirim |
 | lewat 2 detik | Pendaftaran **dibatalkan**, tidak ada klik dikirim, riwayat mencatat “dilewati” |
@@ -156,6 +156,13 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 - **Sesi login harus tetap hidup.** Aplikasi tidak pernah mengisi username/password. Bila sesi ORADO
   keluar sendiri (logout, ganti perangkat, pembaruan aplikasi), halaman yang direkam tidak muncul dan
   pendaftaran gagal — login manual dulu sebelum jadwal.
+- **Layar terkunci menahan ORADO.** Inilah sebab paling sering pendaftaran “tidak terjadi”: ketukan
+  aksesibilitas hanya sampai ke jendela yang benar-benar di depan, sedangkan saat keyguard aktif
+  ORADO berada di belakangnya. Sejak versi 1.6 aplikasi menyalakan layar dan meminta keyguard dibuka
+  sendiri, tetapi **kunci aman (PIN, pola, sandi, sidik jari) tidak bisa dibuka oleh aplikasi mana
+  pun** — itu memang pengaman Android. Untuk otomasi penuh pakai kunci **Geser/None**, atau matikan
+  kunci sementara lewat **Smart Lock** (mis. *Trusted place* di rumah) selama jam turnamen. Bila
+  perangkat tetap terkunci, kartu Riwayat mencatat peringatan “perangkat masih terkunci”.
 - **Satu perangkat, satu akun per jadwal.** Eksekusi dijalankan bergantian. Dua akun pada detik yang
   sama tidak mungkin dua-duanya selesai dalam 2 detik, jadi beri jarak minimal satu menit antar akun.
 - **Ketikan di aplikasi non-native** (Flutter/Unity/WebView) bisa ditolak `ACTION_SET_TEXT`; aplikasi
@@ -176,6 +183,11 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 
 ## Riwayat versi
 
+- **1.6** — Pendaftaran kini tetap berjalan saat **layar mati atau terkunci**. Penjadwal mengambil
+  wakelock layar (`SCREEN_BRIGHT_WAKE_LOCK` + `ACQUIRE_CAUSES_WAKEUP`) lalu membuka `WakeActivity`,
+  activity transparan yang menyatakan `showWhenLocked`/`turnScreenOn`, meminta keyguard ditutup, dan
+  baru setelah itu membuka ORADO. Kegagalan karena perangkat masih terkunci kini tercatat jelas di
+  Riwayat, bukan gagal tanpa pesan. Kunci aman (PIN/pola/sidik jari) tetap tidak bisa dilewati.
 - **1.5** — Menambahkan **logo/ikon peluncur** adaptif (kartu domino putih dengan lima pip di atas
   latar gelap dan lingkaran ketuk biru) dalam bentuk vektor, sehingga tetap tajam di semua kepadatan
   layar tanpa satu pun berkas PNG. Build rilis kini **ditandatangani** memakai `release.keystore`
@@ -207,6 +219,7 @@ app/src/main/java/com/gigafc2026/oradohelper/
   AutoService.kt        AccessibilityService: ketuk, ketik, swipe, jalankan langkah
   RecorderOverlay.kt    panel mengambang untuk merekam langkah
   Runner.kt             menjalankan flow daftar turnamen + mencatat log
+  WakeActivity.kt       membangunkan layar + membuka keyguard sebelum ORADO dibuka
   SchedulerService.kt   penjadwal 100 ms: prewarm 1 mnt, klik tepat jadwal, batas 2 dtk
   BootReceiver.kt       menyalakan penjadwal setelah ponsel dinyalakan
   Config.kt             model data + penyimpanan JSON di penyimpanan privat
