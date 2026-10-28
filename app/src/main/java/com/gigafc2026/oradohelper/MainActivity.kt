@@ -339,7 +339,7 @@ class MainActivity : Activity() {
             toast("Aktifkan layanan aksesibilitas dulu")
             return
         }
-        toast("Panel rekam muncul di layar")
+        toast("Panel rekam muncul — seret judulnya bila menutupi tombol")
         RecorderOverlay(service, flow) { recorded -> saveRecording(flow, recorded) }.show()
     }
 

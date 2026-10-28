@@ -20,7 +20,8 @@ import android.widget.Toast
 /**
  * Perekam langkah berbasis panel mengambang.
  *
- * Alur: panel kecil selalu bisa diketuk. Tombol "Klik" memasang lapisan
+ * Alur: panel kecil selalu bisa diketuk dan bisa **digeser** (seret judul atau
+ * ikon ≡) supaya tidak menutupi tombol ORADO yang akan diklik. Tombol "Klik" memasang lapisan
  * transparan satu kali; ketukan berikutnya dicatat sebagai koordinat lalu
  * lapisan dilepas sehingga Anda bisa berinteraksi normal dengan ORADO.
  * "Ketik" membuka kartu isian di lapisan overlay, "Tunggu" menambah jeda.
@@ -44,6 +45,13 @@ class RecorderOverlay(
     private val steps = mutableListOf<Step>()
     private var armed = false
 
+    // Posisi panel disimpan agar bisa diubah lewat seret (drag).
+    private var panelParams: WindowManager.LayoutParams? = null
+    private var dragStartRawX = 0f
+    private var dragStartRawY = 0f
+    private var dragStartX = 0
+    private var dragStartY = 0
+
     @SuppressLint("ClickableViewAccessibility")
     fun show() {
         if (panelView != null) return
@@ -54,11 +62,30 @@ class RecorderOverlay(
             setPadding(dp(10), dp(8), dp(10), dp(8))
         }
 
+        val grip = TextView(service).apply {
+            text = "\u2261"
+            setTextColor(Color.parseColor("#3B82F6"))
+            textSize = 18f
+            setPadding(0, 0, dp(6), 0)
+        }
         val title = TextView(service).apply {
             text = "Rekam: ${flow.name}"
             setTextColor(Color.parseColor("#E6EBF5"))
             textSize = 13f
         }
+        val dragHint = TextView(service).apply {
+            text = "seret untuk memindah"
+            setTextColor(Color.parseColor("#6B7A93"))
+            textSize = 11f
+            setPadding(dp(8), 0, 0, 0)
+        }
+        val header = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(grip)
+        header.addView(title)
+        header.addView(dragHint)
         countLabel = TextView(service).apply {
             text = "0 langkah"
             setTextColor(Color.parseColor("#93A1BB"))
@@ -77,10 +104,18 @@ class RecorderOverlay(
         row2.addView(smallButton("Batal") { close(discard = true) })
         row2.addView(primaryButton("Simpan") { close(discard = false) })
 
-        panel.addView(title)
+        panel.addView(header)
         panel.addView(countLabel)
         panel.addView(row1)
         panel.addView(row2)
+
+        // Judul, ikon ≡, keterangan, dan latar panel dipakai sebagai pegangan geser.
+        // Tombol tetap menangani ketukannya sendiri karena anak view menelan sentuhan
+        // lebih dulu, jadi menggeser tidak akan menekan tombol tanpa sengaja.
+        attachDrag(grip)
+        attachDrag(title)
+        attachDrag(dragHint)
+        attachDrag(panel)
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -95,9 +130,48 @@ class RecorderOverlay(
             y = dp(90)
         }
 
+        panelParams = params
         runCatching { windowManager.addView(panel, params) }
             .onSuccess { panelView = panel }
             .onFailure { toast("Panel rekam gagal dipasang: ${it.message}") }
+    }
+
+    /**
+     * Menjadikan sebuah view sebagai pegangan geser panel.
+     *
+     * Perpindahan dihitung dari **selisih** gerakan jari, bukan dari posisi mentah
+     * layar, karena asal koordinat jendela overlay bisa berbeda dari koordinat
+     * layar (status bar / potongan layar) — dengan selisih, panel tidak meloncat
+     * saat pertama kali disentuh. Posisi dibatasi agar panel tidak keluar layar.
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachDrag(handle: View) {
+        handle.setOnTouchListener { _, event ->
+            val params = panelParams ?: return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragStartRawX = event.rawX
+                    dragStartRawY = event.rawY
+                    dragStartX = params.x
+                    dragStartY = params.y
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val screen = service.screenSize()
+                    val maxX = (screen.x - (panelView?.width ?: 0)).coerceAtLeast(0)
+                    val maxY = (screen.y - (panelView?.height ?: 0)).coerceAtLeast(0)
+                    params.x = (dragStartX + (event.rawX - dragStartRawX)).toInt()
+                        .coerceIn(0, maxX)
+                    params.y = (dragStartY + (event.rawY - dragStartRawY)).toInt()
+                        .coerceIn(0, maxY)
+                    panelView?.let { view ->
+                        runCatching { windowManager.updateViewLayout(view, params) }
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
     }
 
     private fun armCapture() {
@@ -263,6 +337,7 @@ class RecorderOverlay(
         disarmCapture()
         panelView?.let { view -> runCatching { windowManager.removeView(view) } }
         panelView = null
+        panelParams = null
 
         // Hasil rekaman hanya dilaporkan ke pemanggil; penulisan ke disk dilakukan
         // MainActivity. Jangan menulis langsung ke objek flow di memori, karena

@@ -47,10 +47,11 @@ dan tidak dikirim ke mana pun.
 Kartu **Skenario** punya satu slot: **Daftar turnamen**. Tekan **Rekam**. Login manual di ORADO
 sekali di awal; langkah login tidak perlu dan tidak akan direkam.
 
-Panel rekam muncul mengambang di layar:
+Panel rekam muncul mengambang di layar dan **bisa digeser**: seret judul panel (atau ikon `≡`) ke tempat lain, sehingga panel tidak menutupi tombol ORADO yang akan diklik. Tombol panel tetap bisa diketuk seperti biasa, dan posisi panel bertahan selama perekaman.
 
 | Tombol | Fungsi |
 | --- | --- |
+| **≡ / judul** | Pegangan geser — seret untuk memindahkan panel ke mana pun di layar. |
 | **Klik** | Memasang lapisan transparan sekali. Ketuk posisi tombol di ORADO → posisi itu dicatat sebagai langkah klik. ORADO tidak ikut tertekan saat merekam, itu normal. |
 | **Ketik** | Membuka kartu isian teks. Ketuk kolomnya lalu ketik dengan keyboard, atau tekan tombol cepat `{{username}}` / `{{password}}` / **Tempel** bila keyboard tidak muncul. Tekan **Tambah** untuk menyimpan langkah. |
 | **Tunggu** | Menambah jeda 1,5 detik (untuk menunggu layar termuat). |
@@ -203,6 +204,10 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 
 ## Riwayat versi
 
+- **1.10** — Panel rekam kini **bisa digeser**. Seret judul panel (atau ikon `≡`) untuk memindahkannya
+  karena panel mengambang sering menutupi bidang yang akan diklik di ORADO. Posisi dihitung dari
+  selisih gerakan jari sehingga panel tidak meloncat, dibatasi agar tetap di dalam layar, dan bertahan
+  selama perekaman. Tombol panel tidak terpengaruh karena anak view menelan sentuhannya lebih dulu.
 - **1.9** — Alur dirapikan sampai selesai: setelah pendaftaran, aplikasi menunggu **15 detik** agar
   pendaftaran terekam server, lalu **menutup ORADO** (HOME + `killBackgroundProcesses`, izin
   `KILL_BACKGROUND_PROCESSES`) dan **mengunci layar kembali** (`GLOBAL_ACTION_LOCK_SCREEN`, Android 9+;
@@ -255,7 +260,7 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 app/src/main/java/com/gigafc2026/oradohelper/
   MainActivity.kt       layar utama: akun, skenario, jadwal, riwayat, setelan
   AutoService.kt        AccessibilityService: ketuk, ketik, swipe, jalankan langkah
-  RecorderOverlay.kt    panel mengambang untuk merekam langkah
+  RecorderOverlay.kt    panel mengambang (bisa digeser) untuk merekam langkah
   Runner.kt             menjalankan flow daftar turnamen + mencatat log
   WakeActivity.kt       membangunkan layar + membuka keyguard sebelum ORADO dibuka
   SchedulerService.kt   penjadwal 100 ms: prewarm 1 mnt, klik tepat jadwal, batas 2 dtk
