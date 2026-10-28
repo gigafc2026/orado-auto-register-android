@@ -2,6 +2,7 @@ package com.gigafc2026.oradohelper
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
@@ -9,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Path
 import android.graphics.Point
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -29,6 +31,10 @@ class AutoService : AccessibilityService() {
 
     companion object {
         private const val TAG = "OradoAuto"
+
+        /** Kata pada tombol konfirmasi keypad keyguard (berbeda antar OEM). */
+        private val CONFIRM_WORDS =
+            listOf("enter", "centang", "ok", "done", "masuk", "confirm", "selesai")
 
         @Volatile
         var instance: AutoService? = null
@@ -167,6 +173,125 @@ class AutoService : AccessibilityService() {
     fun back(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
 
     fun home(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
+
+    // ------------------------------------------------------- buka kunci PIN
+
+    /**
+     * Mengetik PIN kunci layar dengan menekan keypad milik SystemUI (eksperimental).
+     *
+     * Android tidak punya API resmi untuk membuka kunci aman, jadi tombol digit
+     * dicari di pohon aksesibilitas seluruh jendela lalu diklik. Bila tombol tidak
+     * diekspos sama sekali, proses berhenti dan dilaporkan gagal — sengaja tidak
+     * menebak koordinat buta agar PIN tidak salah ketik dan memicu penguncian
+     * percobaan (30 detik / reset perangkat pada beberapa OEM).
+     *
+     * Wajib dipanggil dari thread latar.
+     */
+    fun enterKeyguardPin(pin: String): Boolean {
+        val digits = pin.filter { it.isDigit() }
+        if (digits.isEmpty()) return false
+        val keyguard = getSystemService(KeyguardManager::class.java) ?: return false
+        if (!keyguard.isKeyguardLocked) return true
+
+        for (digit in digits) {
+            if (!pressKeypadDigit(digit)) {
+                Log.w(TAG, "tombol keypad '$digit' tidak ditemukan pada kunci layar")
+                return false
+            }
+            Thread.sleep(140L)
+        }
+
+        // Sebagian keyguard memakai tombol centang/enter, sebagian membuka otomatis.
+        pressKeypadConfirm()
+
+        repeat(16) {
+            if (!keyguard.isKeyguardLocked) return true
+            Thread.sleep(250L)
+        }
+        return !keyguard.isKeyguardLocked
+    }
+
+    private fun pressKeypadDigit(digit: Char): Boolean {
+        val label = digit.toString()
+        for (node in keypadNodes(label)) {
+            if (clickNode(node)) return true
+        }
+        return false
+    }
+
+    private fun pressKeypadConfirm(): Boolean {
+        for (node in keypadNodes(null)) {
+            val text = listOfNotNull(node.text, node.contentDescription)
+                .joinToString(" ")
+                .lowercase()
+            if (CONFIRM_WORDS.none { text.contains(it) }) continue
+            if (clickNode(node)) return true
+        }
+        return false
+    }
+
+    /** Klik node; bila tidak klikabel, ketuk tepat di tengah kotaknya. */
+    private fun clickNode(node: AccessibilityNodeInfo): Boolean {
+        if (node.isClickable) {
+            val clicked = runCatching {
+                node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            }.getOrDefault(false)
+            if (clicked) return true
+        }
+        val bounds = Rect().also { node.getBoundsInScreen(it) }
+        if (bounds.isEmpty) return false
+        return tapAt(bounds.exactCenterX(), bounds.exactCenterY())
+    }
+
+    /**
+     * Node dengan label tertentu dari semua jendela, node milik SystemUI lebih dulu
+     * supaya ketukan tidak mendarat di tombol bernomor milik aplikasi lain.
+     */
+    private fun keypadNodes(label: String?): List<AccessibilityNodeInfo> {
+        val system = mutableListOf<AccessibilityNodeInfo>()
+        val others = mutableListOf<AccessibilityNodeInfo>()
+        val roots = mutableListOf<AccessibilityNodeInfo>()
+        runCatching { windows }.getOrNull().orEmpty().forEach { window ->
+            runCatching { window.root }.getOrNull()?.let { roots.add(it) }
+        }
+        rootInActiveWindow?.let { roots.add(it) }
+        for (root in roots) collectNodes(root, label, system, others, 0)
+        system.addAll(others)
+        return system
+    }
+
+    private fun collectNodes(
+        node: AccessibilityNodeInfo,
+        label: String?,
+        system: MutableList<AccessibilityNodeInfo>,
+        others: MutableList<AccessibilityNodeInfo>,
+        depth: Int
+    ) {
+        if (depth > 40 || system.size >= 6) return
+        val values = listOfNotNull(node.text, node.contentDescription)
+            .map { it.toString().trim() }
+            .filter { it.isNotEmpty() }
+        val matches = if (label == null) {
+            values.isNotEmpty()
+        } else {
+            values.any { value ->
+                value == label || value.split(' ', '/', ',', '.').any { it == label }
+            }
+        }
+        if (matches) {
+            val pkg = node.packageName?.toString().orEmpty()
+            if (pkg.contains("systemui", ignoreCase = true)) system.add(node) else others.add(node)
+        }
+        for (i in 0 until node.childCount) {
+            val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+            collectNodes(child, label, system, others, depth + 1)
+        }
+    }
+
+    private fun tapAt(x: Float, y: Float): Boolean {
+        val path = Path().apply { moveTo(x, y) }
+        return dispatch(path, 60L)
+    }
 
     private fun interpolate(value: String, account: Account): String = value
         .replace("{{username}}", account.username)

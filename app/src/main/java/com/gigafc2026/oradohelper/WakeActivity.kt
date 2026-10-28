@@ -22,8 +22,9 @@ import android.view.WindowManager
  * 1. meminta layar menyala (`setTurnScreenOn`),
  * 2. menampilkan diri di atas keyguard (`setShowWhenLocked`),
  * 3. meminta keyguard ditutup (`requestDismissKeyguard`) — berhasil otomatis bila
- *    kunci layar hanya "Geser"/tanpa kunci; bila perangkat memakai PIN/pola/sidik
- *    jari, Android menampilkan layar kunci dan hanya pengguna yang bisa membukanya,
+ *    kunci layar hanya "Geser"/tanpa kunci; bila perangkat memakai PIN, layar
+ *    masukan PIN muncul dan opsional (eksperimental) diisi otomatis lewat
+ *    `AutoService.enterKeyguardPin` bila pengguna mengaktifkannya di Setelan,
  * 4. membuka paket target lalu menutup diri.
  *
  * Judul dokumen: hanya jendela aplikasi, tidak ada UI yang terlihat pengguna.
@@ -36,6 +37,12 @@ class WakeActivity : Activity() {
 
         /** Jeda sebelum activity dilepas agar layar sempat stabil. */
         private const val HOLD_MS = 1_200L
+
+        /** Jeda agar bantalan PIN keyguard sempat tampil sebelum digit diketik. */
+        private const val PIN_DELAY_MS = 900L
+
+        /** Batas waktu percobaan buka kunci PIN. */
+        private const val PIN_TIMEOUT_MS = 8_000L
 
         fun launch(context: Context, targetPackage: String) {
             val intent = Intent(context, WakeActivity::class.java)
@@ -67,20 +74,54 @@ class WakeActivity : Activity() {
             .orEmpty()
             .ifEmpty { runCatching { Store.load(this).targetPackage }.getOrDefault("") }
 
+        val config = runCatching { Store.load(this) }.getOrNull()
+        val pin = if (config?.pinUnlockEnabled == true) config.lockPin.filter { it.isDigit() } else ""
+
         val keyguard = getSystemService(KeyguardManager::class.java)
         if (keyguard != null && keyguard.isKeyguardLocked) {
-            Log.i(TAG, "keyguard terkunci (aman=${keyguard.isDeviceLocked}) — minta dibuka")
+            Log.i(TAG, "keyguard terkunci (aman=${keyguard.isDeviceLocked}) pin=${pin.isNotEmpty()}")
             keyguard.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
                 override fun onDismissSucceeded() = openTarget(target)
                 override fun onDismissError() = openTarget(target)
                 override fun onDismissCancelled() = openTarget(target)
             })
-            // Jaring pengaman: bila callback tidak pernah datang, tetap buka target.
-            Handler(Looper.getMainLooper()).postDelayed({ openTarget(target) }, HOLD_MS)
+
+            if (pin.isNotEmpty()) {
+                // Bantalan PIN baru tampil setelah permintaan di atas; ketik sesudah jeda.
+                Handler(Looper.getMainLooper()).postDelayed({ typePin(pin, target) }, PIN_DELAY_MS)
+                Handler(Looper.getMainLooper())
+                    .postDelayed({ openTarget(target) }, PIN_DELAY_MS + PIN_TIMEOUT_MS)
+            } else {
+                // Jaring pengaman: bila callback tidak pernah datang, tetap buka target.
+                Handler(Looper.getMainLooper()).postDelayed({ openTarget(target) }, HOLD_MS)
+            }
             return
         }
 
         openTarget(target)
+    }
+
+    /** Mengetik PIN di thread latar, lalu membuka target apa pun hasilnya. */
+    private fun typePin(pin: String, target: String) {
+        Thread({
+            val unlocked = runCatching {
+                AutoService.instance?.enterKeyguardPin(pin) ?: false
+            }.getOrDefault(false)
+            Log.i(TAG, "buka kunci PIN: ${if (unlocked) "berhasil" else "gagal/ditolak perangkat"}")
+            saveResult(
+                if (unlocked) "PIN diterima, perangkat terbuka"
+                else "PIN gagal — perangkat menolak atau keypad tidak terdeteksi"
+            )
+            Handler(Looper.getMainLooper()).post { openTarget(target) }
+        }, "orado-pin").start()
+    }
+
+    private fun saveResult(text: String) {
+        runCatching {
+            val fresh = Store.load(this)
+            fresh.pinLastResult = text
+            Store.save(this, fresh)
+        }
     }
 
     private fun openTarget(target: String) {

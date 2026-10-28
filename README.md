@@ -90,6 +90,21 @@ gagal karena kuota sudah habis.
 Tombol **Jalankan** pada jadwal menjalankan pendaftaran segera untuk uji coba. Hasil dan log langkah
 muncul di kartu **Riwayat**.
 
+### 6. (Opsional) Buka kunci PIN otomatis
+
+Android tidak menyediakan API resmi untuk membuka kunci aman, jadi ini **eksperimental**. Aktifkan di
+kartu **Setelan** → centang *Buka kunci PIN otomatis* → isi PIN kunci layar. Saat jadwal tiba, setelah
+layar dinyalakan dan bantalan PIN muncul, aplikasi mengetuk tombol digit keypad bawaan sistem satu
+per satu.
+
+- **Berhasil** bila keypad keyguard terekspos ke aksesibilitas — umumnya ya di Android stok dan
+  banyak OEM.
+- **Gagal** bila produsen memblokir interaksi aksesibilitas dengan layar kunci, atau bila tombol
+  konfirmasi memakai label yang tidak dikenali. Hasil percobaan terakhir tampil di kartu **Setelan**,
+  dan tidak ada percobaan berulang otomatis supaya PIN tidak salah ketik sampai perangkat terkunci.
+- PIN disimpan tanpa enkripsi tambahan di `config.json` (penyimpanan privat aplikasi). Bila itu tidak
+  nyaman, pakai kunci **Geser** dan biarkan opsi ini nonaktif.
+
 ---
 
 ## Build
@@ -163,6 +178,9 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
   pun** — itu memang pengaman Android. Untuk otomasi penuh pakai kunci **Geser/None**, atau matikan
   kunci sementara lewat **Smart Lock** (mis. *Trusted place* di rumah) selama jam turnamen. Bila
   perangkat tetap terkunci, kartu Riwayat mencatat peringatan “perangkat masih terkunci”.
+- **PIN tidak dijamin bisa diketik.** Lihat bagian 6: ketukan pada keypad keyguard bergantung pada
+  kebijakan OEM dan versi Android. Bila gagal, satu-satunya jalan adalah kunci Geser/None atau Smart
+  Lock — tidak ada aplikasi biasa yang bisa melewati kunci aman Android.
 - **Satu perangkat, satu akun per jadwal.** Eksekusi dijalankan bergantian. Dua akun pada detik yang
   sama tidak mungkin dua-duanya selesai dalam 2 detik, jadi beri jarak minimal satu menit antar akun.
 - **Ketikan di aplikasi non-native** (Flutter/Unity/WebView) bisa ditolak `ACTION_SET_TEXT`; aplikasi
@@ -183,6 +201,11 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 
 ## Riwayat versi
 
+- **1.7** — Menambahkan opsi eksperimental **buka kunci PIN otomatis**: keypad PIN keyguard ditekan
+  lewat aksesibilitas (digit dicari di pohon aksesibilitas seluruh jendela, node SystemUI
+  diprioritaskan; bila tombol tidak klikabel, ketukan dikirim ke tengah kotaknya) sebelum ORADO
+  dibuka. Hasil percobaan terakhir tampil di kartu Setelan, dan tidak ada percobaan berulang otomatis.
+  PIN disimpan di `config.json` aplikasi.
 - **1.6** — Pendaftaran kini tetap berjalan saat **layar mati atau terkunci**. Penjadwal mengambil
   wakelock layar (`SCREEN_BRIGHT_WAKE_LOCK` + `ACQUIRE_CAUSES_WAKEUP`) lalu membuka `WakeActivity`,
   activity transparan yang menyatakan `showWhenLocked`/`turnScreenOn`, meminta keyguard ditutup, dan

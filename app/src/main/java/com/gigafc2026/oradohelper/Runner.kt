@@ -103,6 +103,13 @@ object Runner {
                     }
 
                     val keyguard = appContext.getSystemService(KeyguardManager::class.java)
+                    if (keyguard?.isKeyguardLocked == true && config.pinUnlockEnabled) {
+                        // Beri kesempatan WakeActivity menyelesaikan pengetikan PIN.
+                        for (attempt in 0 until 12) {
+                            if (!keyguard.isKeyguardLocked) break
+                            Thread.sleep(250L)
+                        }
+                    }
                     if (keyguard?.isKeyguardLocked == true) {
                         val detail = if (keyguard.isDeviceLocked) {
                             " dengan PIN/pola/sidik jari — ketukan tidak akan sampai ke ORADO"

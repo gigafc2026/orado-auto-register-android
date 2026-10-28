@@ -51,6 +51,19 @@ class AppConfig {
      */
     var registerToleranceSeconds: Int = 2
 
+    /**
+     * Opsi eksperimental: ketik PIN kunci layar lewat aksesibilitas sebelum ORADO
+     * dibuka. Android tidak menyediakan API resmi untuk membuka kunci aman, jadi
+     * ini bergantung pada keypad PIN bawaan sistem yang terekspos ke aksesibilitas.
+     */
+    var pinUnlockEnabled: Boolean = false
+
+    /** PIN kunci layar perangkat. Disimpan apa adanya di penyimpanan privat aplikasi. */
+    var lockPin: String = ""
+
+    /** Hasil percobaan buka-kunci terakhir, ditampilkan di kartu Setelan. */
+    var pinLastResult: String = ""
+
     val accounts: MutableList<Account> = mutableListOf()
 
     /**
@@ -139,6 +152,9 @@ object Store {
         put("tapDelayMs", config.tapDelayMs)
         put("configVersion", AppConfig.CONFIG_VERSION)
         put("registerToleranceSeconds", config.registerToleranceSeconds)
+        put("pinUnlockEnabled", config.pinUnlockEnabled)
+        put("lockPin", config.lockPin)
+        put("pinLastResult", config.pinLastResult)
         put("accounts", JSONArray().apply { config.accounts.forEach { put(accountJson(it)) } })
         put("flows", JSONArray().apply { config.flows.forEach { put(flowJson(it)) } })
         put("schedules", JSONArray().apply { config.schedules.forEach { put(scheduleJson(it)) } })
@@ -203,6 +219,9 @@ object Store {
         val configVersion = json.optInt("configVersion", 0)
         config.registerToleranceSeconds =
             if (configVersion >= AppConfig.CONFIG_VERSION) json.optInt("registerToleranceSeconds", 2) else 2
+        config.pinUnlockEnabled = json.optBoolean("pinUnlockEnabled", false)
+        config.lockPin = json.optString("lockPin", "").filter { it.isDigit() }
+        config.pinLastResult = json.optString("pinLastResult", "")
 
         val accounts = json.optJSONArray("accounts") ?: JSONArray()
         for (i in 0 until accounts.length()) {

@@ -251,6 +251,7 @@ class MainActivity : Activity() {
 
     private fun settingsCard(): View = card("Setelan").apply {
         addView(small("Aplikasi target: ${config.targetPackage} · jeda antar langkah ${config.tapDelayMs} ms · toleransi daftar ${config.registerToleranceSeconds} detik"))
+        addView(small(pinSummary()))
         addView(ghost("Ubah setelan") {
             val layout = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -271,18 +272,45 @@ class MainActivity : Activity() {
             layout.addView(packageInput)
             layout.addView(label("Jeda antar langkah (ms)"))
             layout.addView(delayInput)
+
+            val pinSwitch = android.widget.CheckBox(this@MainActivity).apply {
+                text = "Buka kunci PIN otomatis (eksperimental)"
+                isChecked = config.pinUnlockEnabled
+                setTextColor(textColor)
+            }
+            val pinInput = EditText(this@MainActivity).apply {
+                setText(config.lockPin)
+                hint = "PIN kunci layar"
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                setTextColor(textColor)
+            }
+            layout.addView(pinSwitch)
+            layout.addView(label("PIN kunci layar perangkat"))
+            layout.addView(pinInput)
+            layout.addView(small("Android tidak menyediakan cara resmi membuka kunci aman. Opsi ini menekan keypad PIN bawaan sistem lewat aksesibilitas: berhasil di banyak perangkat, gagal di sebagian perangkat/OEM, dan PIN tersimpan tanpa enkripsi tambahan di aplikasi ini. Kosongkan bila Anda memakai kunci Geser."))
             AlertDialog.Builder(this@MainActivity)
                 .setTitle("Setelan")
                 .setView(ScrollView(this@MainActivity).apply { addView(layout) })
                 .setPositiveButton("Simpan") { _, _ ->
                     config.targetPackage = packageInput.text.toString().ifBlank { "id.co.orado" }
                     config.tapDelayMs = delayInput.text.toString().toLongOrNull() ?: 400L
+                    config.pinUnlockEnabled = pinSwitch.isChecked
+                    config.lockPin = pinInput.text.toString().filter { it.isDigit() }
+                    config.pinLastResult = ""
                     Store.save(this@MainActivity, config)
                     render()
                 }
                 .setNegativeButton("Batal", null)
                 .show()
         })
+    }
+
+    private fun pinSummary(): String {
+        val state = if (config.pinUnlockEnabled && config.lockPin.isNotEmpty()) "aktif" else "nonaktif"
+        val last = config.pinLastResult.takeIf { it.isNotBlank() }
+            ?.let { " · percobaan terakhir: $it" }
+            .orEmpty()
+        return "Buka kunci PIN: $state$last"
     }
 
     // ---------------------------------------------------------------- aksi
