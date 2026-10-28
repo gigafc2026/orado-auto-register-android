@@ -48,7 +48,7 @@ Panel rekam muncul mengambang di layar:
 | Tombol | Fungsi |
 | --- | --- |
 | **Klik** | Memasang lapisan transparan sekali. Ketuk posisi tombol di ORADO → posisi itu dicatat sebagai langkah klik. ORADO tidak ikut tertekan saat merekam, itu normal. |
-| **Ketik** | Masukkan teks yang akan diketik. Gunakan `{{username}}` atau `{{password}}` agar terisi otomatis sesuai akun. |
+| **Ketik** | Membuka kartu isian teks. Ketuk kolomnya lalu ketik dengan keyboard, atau tekan tombol cepat `{{username}}` / `{{password}}` / **Tempel** bila keyboard tidak muncul. Tekan **Tambah** untuk menyimpan langkah. |
 | **Tunggu** | Menambah jeda 1,5 detik (untuk menunggu layar termuat). |
 | **Kembali** | Mencatat penekanan tombol kembali. |
 | **Simpan** | Menyimpan rekaman ke skenario (menggantikan isi sebelumnya). |
@@ -130,6 +130,14 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - Password tersimpan tanpa enkripsi tambahan di penyimpanan privat aplikasi (terlindungi sandbox
   Android). Jangan pasang APK ini di perangkat bersama.
 - Tidak ada koneksi jaringan keluar sama sekali: tidak ada telemetri, tidak ada unggahan data.
+
+## Riwayat versi
+
+- **1.1** — Memperbaiki crash saat menekan tombol **Ketik** di panel rekam. Dialog bawaan Android tidak
+  bisa ditampilkan dari layanan aksesibilitas (konteks Service tanpa window token → `BadTokenException`),
+  sehingga isian teks kini berupa kartu overlay yang mampu menerima fokus, dengan tombol cepat
+  `{{username}}`, `{{password}}`, dan **Tempel** sebagai jalan bila keyboard tidak muncul.
+- **1.0** — Rilis pertama.
 
 ## Struktur
 

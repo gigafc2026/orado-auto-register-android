@@ -1,6 +1,7 @@
 package com.gigafc2026.oradohelper
 
 import android.annotation.SuppressLint
+import android.content.ClipboardManager
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -8,8 +9,8 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -22,7 +23,12 @@ import android.widget.Toast
  * Alur: panel kecil selalu bisa diketuk. Tombol "Klik" memasang lapisan
  * transparan satu kali; ketukan berikutnya dicatat sebagai koordinat lalu
  * lapisan dilepas sehingga Anda bisa berinteraksi normal dengan ORADO.
- * "Ketik" mengambil teks yang akan direkam, "Tunggu" menambah jeda.
+ * "Ketik" membuka kartu isian di lapisan overlay, "Tunggu" menambah jeda.
+ *
+ * Catatan penting: semua jendela di sini memakai TYPE_ACCESSIBILITY_OVERLAY.
+ * Jangan pernah memakai AlertDialog/Dialog dari kelas ini — konteksnya Service
+ * tanpa window token, sehingga show() melempar BadTokenException dan aplikasi
+ * langsung ditutup.
  */
 class RecorderOverlay(
     private val service: AutoService,
@@ -33,6 +39,7 @@ class RecorderOverlay(
     private val windowManager = service.getSystemService(WindowManager::class.java)
     private var panelView: View? = null
     private var captureView: View? = null
+    private var inputView: View? = null
     private var countLabel: TextView? = null
     private val steps = mutableListOf<Step>()
     private var armed = false
@@ -105,7 +112,7 @@ class RecorderOverlay(
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
-        capture.setOnTouchListener { view, event ->
+        capture.setOnTouchListener { _, event ->
             if (event.action == MotionEvent.ACTION_UP) {
                 val size = service.screenSize()
                 val fx = (event.rawX / size.x).toDouble()
@@ -130,25 +137,120 @@ class RecorderOverlay(
         armed = false
     }
 
+    /**
+     * Kartu isian teks. Sengaja berupa jendela overlay yang bisa menerima fokus
+     * (tanpa FLAG_NOT_FOCUSABLE) agar keyboard muncul — bukan dialog, karena
+     * dialog dari Service akan crash. Bila peranti tetap tidak memunculkan
+     * keyboard, teks masih bisa dimasukkan lewat tombol cepat atau Tempel.
+     */
     private fun askText() {
-        val dialog = android.app.AlertDialog.Builder(service)
-            .setTitle("Teks untuk diketik")
-            .setMessage("Gunakan {{username}} atau {{password}} agar diisi otomatis per akun.")
-            .create()
+        if (inputView != null) return
+        disarmCapture()
+
+        val card = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#1A2333"))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+
+        card.addView(TextView(service).apply {
+            text = "Teks untuk diketik"
+            setTextColor(Color.parseColor("#E6EBF5"))
+            textSize = 13f
+        })
+        card.addView(TextView(service).apply {
+            text = "Gunakan {{username}} / {{password}} agar terisi otomatis per akun."
+            setTextColor(Color.parseColor("#93A1BB"))
+            textSize = 11f
+            setPadding(0, dp(2), 0, dp(6))
+        })
 
         val input = EditText(service).apply {
             hint = "{{username}}"
             setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#6B7A93"))
             inputType = InputType.TYPE_CLASS_TEXT
-            setPadding(dp(16), dp(8), dp(16), dp(8))
+            isSingleLine = true
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setBackgroundColor(Color.parseColor("#0F1726"))
         }
-        dialog.setView(input)
-        dialog.setButton(android.app.AlertDialog.BUTTON_POSITIVE, "Tambah") { _, _ ->
+        card.addView(input)
+
+        val quick = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL }
+        quick.addView(smallButton("{{username}}") { insert(input, "{{username}}") })
+        quick.addView(smallButton("{{password}}") { insert(input, "{{password}}") })
+        quick.addView(smallButton("Tempel") {
+            val clip = pastedText()
+            if (clip.isEmpty()) toast("Papan klip kosong") else insert(input, clip)
+        })
+        card.addView(quick)
+
+        val actions = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL }
+        actions.addView(smallButton("Batal") { closeInput() })
+        actions.addView(primaryButton("Tambah") {
             val text = input.text.toString()
-            if (text.isNotEmpty()) addStep(Step(type = "type", text = text))
+            if (text.isEmpty()) {
+                toast("Isi teks dulu, atau pakai tombol {{username}}")
+            } else {
+                addStep(Step(type = "type", text = text))
+                closeInput()
+            }
+        })
+        card.addView(actions)
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = dp(90)
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
         }
-        dialog.setButton(android.app.AlertDialog.BUTTON_NEGATIVE, "Batal") { _, _ -> }
-        dialog.show()
+
+        runCatching { windowManager.addView(card, params) }
+            .onSuccess {
+                inputView = card
+                input.requestFocus()
+                input.post {
+                    runCatching {
+                        service.getSystemService(InputMethodManager::class.java)
+                            ?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+                    }
+                }
+            }
+            .onFailure { toast("Kolom teks gagal dibuka: ${it.message}") }
+    }
+
+    private fun insert(input: EditText, text: String) {
+        if (text.isEmpty()) return
+        runCatching {
+            val pos = input.selectionStart.takeIf { it >= 0 } ?: input.text.length
+            input.text.insert(pos.coerceAtMost(input.text.length), text)
+            input.setSelection(input.text.length)
+        }.onFailure {
+            input.setText(input.text.toString() + text)
+            input.setSelection(input.text.length)
+        }
+    }
+
+    private fun pastedText(): String = runCatching {
+        val clipboard = service.getSystemService(ClipboardManager::class.java)
+        val clip = clipboard?.primaryClip ?: return ""
+        if (clip.itemCount <= 0) "" else clip.getItemAt(0).coerceToText(service)?.toString().orEmpty()
+    }.getOrDefault("")
+
+    private fun closeInput() {
+        runCatching {
+            service.getSystemService(InputMethodManager::class.java)
+                ?.hideSoftInputFromWindow(inputView?.windowToken, 0)
+        }
+        inputView?.let { view -> runCatching { windowManager.removeView(view) } }
+        inputView = null
     }
 
     private fun addStep(step: Step) {
@@ -157,6 +259,7 @@ class RecorderOverlay(
     }
 
     private fun close(discard: Boolean) {
+        closeInput()
         disarmCapture()
         panelView?.let { view -> runCatching { windowManager.removeView(view) } }
         panelView = null
