@@ -1,7 +1,10 @@
 # Orado Auto Helper (Android)
 
-Aplikasi Android pendamping untuk **login otomatis dan pendaftaran turnamen otomatis** di aplikasi
+Aplikasi Android pendamping untuk **pendaftaran turnamen otomatis** di aplikasi
 **ORADO — Domino Nasional** (`id.co.orado`), dengan banyak akun dan jadwal waktu per akun.
+
+Login **tidak** diotomasi. Sesi ORADO tetap tersimpan di ponsel setelah Anda pernah login sendiri,
+jadi aplikasi ini hanya mengklik daftar turnamen tepat pada jam jadwal.
 
 Ini repo terpisah dari versi web/desktop (`orado-auto-register`). Versi web mengotomasi
 `https://orado.game` lewat browser; versi Android ini mengotomasi **aplikasi ORADO yang terpasang
@@ -39,9 +42,10 @@ Kartu **Akun** → **+ Tambah akun** → isi label, username, password.
 Password disimpan hanya di penyimpanan privat aplikasi (`/data/data/com.gigafc2026.oradohelper/`)
 dan tidak dikirim ke mana pun.
 
-### 3. Rekam skenario
+### 3. Rekam skenario daftar turnamen
 
-Kartu **Skenario** punya dua slot: **Login** dan **Daftar turnamen**. Tekan **Rekam** pada salah satu.
+Kartu **Skenario** punya satu slot: **Daftar turnamen**. Tekan **Rekam**. Login manual di ORADO
+sekali di awal; langkah login tidak perlu dan tidak akan direkam.
 
 Panel rekam muncul mengambang di layar:
 
@@ -56,10 +60,9 @@ Panel rekam muncul mengambang di layar:
 
 Alur yang disarankan:
 
-1. Buka ORADO secara manual dulu, lihat posisi tombolnya, lalu kembali ke pengaturan akun.
-2. Rekam **Login**: `Klik` ikon profil → `Klik` kolom username → `Ketik {{username}}` → `Klik` kolom
-   password → `Ketik {{password}}` → `Klik` tombol masuk → `Tunggu`.
-3. Rekam **Daftar turnamen** dari keadaan sudah login: `Klik` menu turnamen → `Klik` tombol daftar.
+1. Login sendiri sekali di ORADO secara manual, lalu biarkan sesinya tersimpan.
+2. Buka halaman turnamen, perhatikan posisi tombolnya, lalu kembali ke aplikasi ini.
+3. Rekam **Daftar turnamen**: `Klik` menu turnamen → `Klik` tombol daftar → `Tunggu` bila layar perlu termuat.
 
 ### 4. Buat jadwal
 
@@ -68,11 +71,20 @@ Kartu **Jadwal** → **+ Tambah jadwal** → nama, akun, jam, hari. Satu jadwal 
 
 ### 5. Nyalakan penjadwal
 
-Kartu **Penjadwal** → **Mulai penjadwal**. Layanan berjalan di latar depan (ada notifikasi tetap),
-memeriksa jadwal tiap 20 detik, dan menjalankan skenario akun yang waktunya tiba. Toleransi
-keterlambatan 10 menit membuat jadwal tetap jalan bila ponsel baru dinyalakan.
+Kartu **Penjadwal** → **Mulai penjadwal**. Layanan latar depan memantau jadwal **tiap 200 ms**:
 
-Tombol **Jalankan** pada jadwal atau akun mengeksekusi segera untuk uji coba. Hasil dan log langkah
+| Waktu | Yang terjadi |
+| --- | --- |
+| jadwal − 20 detik | Aplikasi ORADO dibuka/dipanaskan agar tidak ada waktu terpakai saat jadwal tiba |
+| tepat jam jadwal | Flow **Daftar turnamen** dijalankan |
+| jadwal + 0…5 detik | Masih dianggap tepat waktu, klik tetap dikirim |
+| lewat 5 detik | Pendaftaran **dibatalkan**, tidak ada klik dikirim, riwayat mencatat “dilewati” |
+
+Jam yang Anda isi adalah jam **pendaftaran turnamen**, bukan jam login. Batas 5 detik bisa diubah
+lewat `registerToleranceSeconds` di `config.json`, tetapi jangan diperbesar bila turnamen menutup
+pendaftaran tepat waktu.
+
+Tombol **Jalankan** pada jadwal menjalankan pendaftaran segera untuk uji coba. Hasil dan log langkah
 muncul di kartu **Riwayat**.
 
 ---
@@ -112,9 +124,11 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
   Anda mengganti orientasi layar, rekam ulang skenario terdampak.
 - **Tidak membaca isi layar.** Tidak ada verifikasi apakah pendaftaran berhasil; aplikasi hanya
   menjalankan urutan ketukan. Periksa kartu **Riwayat** dan aplikasi ORADO setelahnya.
-- **Login berulang.** Berbeda dari versi web yang menyimpan sesi browser, di sini tidak ada deteksi
-  "sudah login". Skenario login akan dijalankan setiap kali; buat langkah login yang aman diulang
-  (mis. berhenti di halaman login bila sudah masuk).
+- **Sesi login harus tetap hidup.** Aplikasi tidak pernah mengisi username/password. Bila sesi ORADO
+  keluar sendiri (logout, ganti perangkat, pembaruan aplikasi), halaman yang direkam tidak muncul dan
+  pendaftaran gagal — login manual dulu sebelum jadwal.
+- **Satu perangkat, satu akun per jam.** Eksekusi dijalankan bergantian. Dua akun pada jam yang sama
+  tidak mungkin dua-duanya selesai dalam 5 detik, jadi beri jarak minimal satu menit antar akun.
 - **Ketikan di aplikasi non-native** (Flutter/Unity/WebView) bisa ditolak `ACTION_SET_TEXT`; aplikasi
   otomatis mencoba jalur tempel papan klip.
 - **Baterai & izin.** Layanan latar depan dan aksesibilitas memakai daya; sebagian ponsel (Xiaomi,
@@ -133,6 +147,11 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## Riwayat versi
 
+- **1.3** — Alur diubah: **login tidak lagi dijalankan** karena sesi ORADO tetap tersimpan. Yang
+  dijadwalkan hanya klik **Daftar turnamen**, dikirim tepat pada jam jadwal dengan toleransi maksimal
+  5 detik; lewat dari itu pendaftaran dibatalkan dan dicatat “dilewati”. Pemeriksaan jadwal diperketat
+  dari 20 detik menjadi 200 ms, dan ORADO dibuka 20 detik sebelum jadwal. Konfigurasi lama
+  (`flow_login`, `catchUpMinutes`) diabaikan otomatis.
 - **1.2** — Memperbaiki rekaman skenario yang tidak tersimpan. Tombol **Simpan** hanya menulis langkah
   ke objek di memori, sedangkan kartu Skenario memuat ulang konfigurasi dari berkas sehingga hasil
   rekaman hilang; kini hasil rekaman ditulis ke `config.json` lebih dulu. Karena Runner dan penjadwal
@@ -150,8 +169,8 @@ app/src/main/java/com/gigafc2026/oradohelper/
   MainActivity.kt       layar utama: akun, skenario, jadwal, riwayat, setelan
   AutoService.kt        AccessibilityService: ketuk, ketik, swipe, jalankan langkah
   RecorderOverlay.kt    panel mengambang untuk merekam langkah
-  Runner.kt             menjalankan satu akun + mencatat log
-  SchedulerService.kt   layanan latar depan pemeriksa jadwal
+  Runner.kt             menjalankan flow daftar turnamen + mencatat log
+  SchedulerService.kt   penjadwal 200 ms: prewarm 20 dtk, klik tepat jadwal, batas 5 dtk
   BootReceiver.kt       menyalakan penjadwal setelah ponsel dinyalakan
   Config.kt             model data + penyimpanan JSON di penyimpanan privat
 ```

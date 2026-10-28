@@ -43,17 +43,25 @@ data class Step(
 class AppConfig {
     var targetPackage: String = "id.co.orado"
     var tapDelayMs: Long = 400
-    var catchUpMinutes: Int = 10
+
+    /**
+     * Batas keterlambatan pendaftaran dalam detik. Penjadwal hanya menjalankan
+     * flow daftar bila selisih terhadap jadwal belum melewati nilai ini.
+     */
+    var registerToleranceSeconds: Int = 5
+
     val accounts: MutableList<Account> = mutableListOf()
-    val flows: MutableList<Flow> = mutableListOf(
-        Flow(FLOW_LOGIN, "Login"),
-        Flow(FLOW_REGISTER, "Daftar turnamen")
-    )
+
+    /**
+     * Hanya satu skenario: pendaftaran turnamen. Login tidak diotomasi karena
+     * sesi ORADO tetap tersimpan setelah pengguna pernah login sendiri.
+     */
+    val flows: MutableList<Flow> = mutableListOf(Flow(FLOW_REGISTER, "Daftar turnamen"))
+
     val schedules: MutableList<Schedule> = mutableListOf()
     val runs: MutableList<RunEntry> = mutableListOf()
 
     companion object {
-        const val FLOW_LOGIN = "flow_login"
         const val FLOW_REGISTER = "flow_register"
     }
 }
@@ -68,7 +76,6 @@ class Schedule(
     var hour: Int = 19,
     var minute: Int = 55,
     var days: MutableList<Int> = mutableListOf(0, 1, 2, 3, 4, 5, 6),
-    var loginFlowId: String = AppConfig.FLOW_LOGIN,
     var registerFlowId: String = AppConfig.FLOW_REGISTER,
     var lastSlotKey: String? = null
 ) {
@@ -125,7 +132,7 @@ object Store {
     private fun toJson(config: AppConfig): JSONObject = JSONObject().apply {
         put("targetPackage", config.targetPackage)
         put("tapDelayMs", config.tapDelayMs)
-        put("catchUpMinutes", config.catchUpMinutes)
+        put("registerToleranceSeconds", config.registerToleranceSeconds)
         put("accounts", JSONArray().apply { config.accounts.forEach { put(accountJson(it)) } })
         put("flows", JSONArray().apply { config.flows.forEach { put(flowJson(it)) } })
         put("schedules", JSONArray().apply { config.schedules.forEach { put(scheduleJson(it)) } })
@@ -166,7 +173,6 @@ object Store {
         put("hour", schedule.hour)
         put("minute", schedule.minute)
         put("days", JSONArray(schedule.days))
-        put("loginFlowId", schedule.loginFlowId)
         put("registerFlowId", schedule.registerFlowId)
         schedule.lastSlotKey?.let { put("lastSlotKey", it) }
     }
@@ -184,7 +190,7 @@ object Store {
         val config = AppConfig()
         config.targetPackage = json.optString("targetPackage", "id.co.orado")
         config.tapDelayMs = json.optLong("tapDelayMs", 400)
-        config.catchUpMinutes = json.optInt("catchUpMinutes", 10)
+        config.registerToleranceSeconds = json.optInt("registerToleranceSeconds", 5)
 
         val accounts = json.optJSONArray("accounts") ?: JSONArray()
         for (i in 0 until accounts.length()) {
@@ -200,32 +206,33 @@ object Store {
             )
         }
 
+        // Hanya flow "Daftar turnamen" yang dipakai. Langkah login dari versi
+        // sebelumnya sengaja dibuang agar tidak ikut dijalankan.
         val flows = json.optJSONArray("flows") ?: JSONArray()
-        if (flows.length() > 0) {
-            config.flows.clear()
-            for (i in 0 until flows.length()) {
-                val o = flows.getJSONObject(i)
-                val flow = Flow(o.optString("id"), o.optString("name"))
-                val steps = o.optJSONArray("steps") ?: JSONArray()
-                for (j in 0 until steps.length()) {
-                    val s = steps.getJSONObject(j)
-                    flow.steps.add(
-                        Step(
-                            type = s.optString("type"),
-                            x = if (s.has("x")) s.optDouble("x") else null,
-                            y = if (s.has("y")) s.optDouble("y") else null,
-                            x2 = if (s.has("x2")) s.optDouble("x2") else null,
-                            y2 = if (s.has("y2")) s.optDouble("y2") else null,
-                            text = if (s.has("text")) s.optString("text") else null,
-                            ms = if (s.has("ms")) s.optLong("ms") else null,
-                            key = if (s.has("key")) s.optString("key") else null,
-                            afterMs = if (s.has("afterMs")) s.optLong("afterMs") else null
-                        )
+        val registerSteps = mutableListOf<Step>()
+        for (i in 0 until flows.length()) {
+            val o = flows.getJSONObject(i)
+            if (o.optString("id") != AppConfig.FLOW_REGISTER) continue
+            val steps = o.optJSONArray("steps") ?: JSONArray()
+            for (j in 0 until steps.length()) {
+                val s = steps.getJSONObject(j)
+                registerSteps.add(
+                    Step(
+                        type = s.optString("type"),
+                        x = if (s.has("x")) s.optDouble("x") else null,
+                        y = if (s.has("y")) s.optDouble("y") else null,
+                        x2 = if (s.has("x2")) s.optDouble("x2") else null,
+                        y2 = if (s.has("y2")) s.optDouble("y2") else null,
+                        text = if (s.has("text")) s.optString("text") else null,
+                        ms = if (s.has("ms")) s.optLong("ms") else null,
+                        key = if (s.has("key")) s.optString("key") else null,
+                        afterMs = if (s.has("afterMs")) s.optLong("afterMs") else null
                     )
-                }
-                config.flows.add(flow)
+                )
             }
         }
+        config.flows.clear()
+        config.flows.add(Flow(AppConfig.FLOW_REGISTER, "Daftar turnamen", registerSteps))
 
         val schedules = json.optJSONArray("schedules") ?: JSONArray()
         for (i in 0 until schedules.length()) {
@@ -243,8 +250,7 @@ object Store {
                     hour = o.optInt("hour", 19),
                     minute = o.optInt("minute", 55),
                     days = if (days.isEmpty()) mutableListOf(0, 1, 2, 3, 4, 5, 6) else days,
-                    loginFlowId = o.optString("loginFlowId", AppConfig.FLOW_LOGIN),
-                    registerFlowId = o.optString("registerFlowId", AppConfig.FLOW_REGISTER),
+                    registerFlowId = AppConfig.FLOW_REGISTER,
                     lastSlotKey = if (o.has("lastSlotKey")) o.optString("lastSlotKey") else null
                 )
             )

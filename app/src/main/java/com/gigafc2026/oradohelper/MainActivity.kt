@@ -80,7 +80,7 @@ class MainActivity : Activity() {
             textSize = 21f
         })
         addView(TextView(this@MainActivity).apply {
-            text = "Login & pendaftaran turnamen otomatis di aplikasi ORADO"
+            text = "Pendaftaran turnamen otomatis di aplikasi ORADO"
             setTextColor(muted)
             textSize = 12f
         })
@@ -106,7 +106,8 @@ class MainActivity : Activity() {
     private fun schedulerCard(): View {
         val active = SchedulerService.running
         return card("Penjadwal").apply {
-            addView(small(if (active) "Berjalan — memeriksa jadwal tiap 20 detik" else "Berhenti", !active))
+            addView(small(if (active) "Berjalan — memantau jadwal tiap detik" else "Berhenti", !active))
+            addView(small("Login tidak dijalankan: sesi ORADO dianggap masih aktif. Pendaftaran diklik tepat pada jam jadwal, toleransi ${config.registerToleranceSeconds} detik — setelah itu dilewati."))
             val row = horizontal()
             if (active) {
                 row.addView(ghost("Hentikan") {
@@ -153,7 +154,7 @@ class MainActivity : Activity() {
     }
 
     private fun flowsCard(): View = card("Skenario").apply {
-        addView(small("Rekam langkah sekali, lalu jalankan otomatis sesuai jadwal. Klik direkam sebagai posisi layar 0–1, jadi tetap proporsional."))
+        addView(small("Rekam hanya langkah pendaftaran turnamen. Login tidak perlu direkam karena sesi ORADO tetap aktif. Klik direkam sebagai posisi layar 0–1, jadi tetap proporsional."))
         config.flows.forEach { flow ->
             val row = horizontal()
             row.addView(TextView(this@MainActivity).apply {
@@ -220,8 +221,18 @@ class MainActivity : Activity() {
             val row = horizontal()
             row.addView(TextView(this@MainActivity).apply {
                 val time = SimpleDateFormat("dd MMM HH:mm", Locale("id", "ID")).format(Date(run.startedAt))
-                text = "$time · ${run.accountLabel}\n${if (run.status == "ok") "berhasil" else "gagal: ${run.message}"}"
-                setTextColor(if (run.status == "ok") Color.parseColor("#86EFAC") else Color.parseColor("#FCA5A5"))
+                text = "$time · ${run.accountLabel}\n" + (when (run.status) {
+                    "ok" -> "berhasil"
+                    "late" -> run.message
+                    else -> "gagal: ${run.message}"
+                })
+                setTextColor(
+                    when (run.status) {
+                        "ok" -> Color.parseColor("#86EFAC")
+                        "late" -> Color.parseColor("#FDE68A")
+                        else -> Color.parseColor("#FCA5A5")
+                    }
+                )
                 textSize = 12f
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
@@ -237,7 +248,7 @@ class MainActivity : Activity() {
     }
 
     private fun settingsCard(): View = card("Setelan").apply {
-        addView(small("Aplikasi target: ${config.targetPackage} · jeda antar langkah ${config.tapDelayMs} ms"))
+        addView(small("Aplikasi target: ${config.targetPackage} · jeda antar langkah ${config.tapDelayMs} ms · toleransi daftar ${config.registerToleranceSeconds} detik"))
         addView(ghost("Ubah setelan") {
             val layout = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -279,10 +290,17 @@ class MainActivity : Activity() {
             toast("Aktifkan layanan aksesibilitas dulu")
             return
         }
-        toast("Menjalankan ${account.label}…")
-        Runner.run(this, account, trigger) { _ ->
+        val started = Runner.register(
+            context = this,
+            account = account,
+            targetAt = System.currentTimeMillis(),
+            toleranceMs = config.registerToleranceSeconds * 1000L,
+            trigger = trigger,
+            alreadyPrewarmed = false
+        ) { _ ->
             runOnUiThread { render() }
         }
+        toast(if (started) "Menjalankan daftar turnamen ${account.label}…" else "Masih ada eksekusi berjalan")
     }
 
     private fun startRecording(flow: Flow) {
@@ -444,7 +462,7 @@ class MainActivity : Activity() {
         layout.addView(timeButton)
         layout.addView(label("Hari"))
         layout.addView(daysRow)
-        layout.addView(small("Waktu mengikuti zona waktu perangkat. Toleransi keterlambatan ${config.catchUpMinutes} menit."))
+        layout.        addView(small("Waktu mengikuti zona waktu perangkat. Login tidak dijalankan (sesi ORADO dianggap aktif). Pendaftaran diklik tepat pada jam jadwal; lewat ${config.registerToleranceSeconds} detik pendaftaran dilewati."))
 
         AlertDialog.Builder(this)
             .setTitle("Jadwal baru")

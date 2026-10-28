@@ -8,17 +8,25 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
 import android.util.Log
 import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 
 /**
- * Memeriksa jadwal tiap 20 detik dan menjalankan skenario akun yang waktunya tiba.
- * Berjalan sebagai layanan latar depan agar tidak dimatikan sistem.
+ * Penjadwal pendaftaran turnamen.
+ *
+ * Alur:
+ * 1. 20 detik sebelum jadwal, aplikasi ORADO dibuka/dipanaskan supaya tidak ada
+ *    waktu terpakai untuk membuka aplikasi saat jadwal tiba.
+ * 2. Tepat pada jam jadwal, flow "Daftar turnamen" dijalankan.
+ * 3. Bila klik pertama baru bisa dikirim lebih dari `registerToleranceSeconds`
+ *    (5 detik) setelah jadwal, pendaftaran dibatalkan dan dicatat "terlambat";
+ *    tidak ada ketukan yang dikirim.
+ *
+ * Login tidak dijalankan sama sekali karena sesi ORADO diasumsikan masih aktif.
  */
 class SchedulerService : Service() {
 
@@ -26,6 +34,15 @@ class SchedulerService : Service() {
         private const val TAG = "OradoAuto"
         private const val CHANNEL_ID = "orado_scheduler"
         private const val NOTIFICATION_ID = 1001
+
+        /** Putaran pemeriksaan; 200 ms agar jadwal tidak terlewat beberapa detik. */
+        private const val TICK_MS = 200L
+
+        /** Aplikasi target dibuka selamanya ini sebelum jam jadwal. */
+        private const val PREWARM_LEAD_MS = 20_000L
+
+        /** Batas umur jadwal yang sudah lewat sebelum dianggap usang (tidak dicatat). */
+        private const val STALE_AFTER_MS = 60_000L
 
         @Volatile
         var running: Boolean = false
@@ -53,61 +70,209 @@ class SchedulerService : Service() {
         }
     }
 
-    private val handler = Handler(Looper.getMainLooper())
-    private val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-
-    private val tick = object : Runnable {
-        override fun run() {
-            runCatching { checkSchedules() }.onFailure { Log.e(TAG, "tick: ${it.message}") }
-            handler.postDelayed(this, 20_000)
-        }
+    private class Slot(val targetAt: Long) {
+        var prewarmed = false
+        var started = false
     }
+
+    private val slots = HashMap<String, Slot>()
+    private val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    private val clockFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+
+    private var cachedConfig: AppConfig? = null
+    private var cachedAt = 0L
+
+    @Volatile
+    private var alive = false
+    private var planner: Thread? = null
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        startForeground(NOTIFICATION_ID, buildNotification("Penjadwal aktif — menunggu waktu jadwal"))
+        startForeground(
+            NOTIFICATION_ID,
+            buildNotification("Penjadwal aktif — klik daftar turnamen tepat pada jam jadwal")
+        )
         running = true
-        handler.postDelayed(tick, 4_000)
+        alive = true
+        planner = Thread({ loop() }, "orado-planner").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onDestroy() {
+        alive = false
+        planner?.interrupt()
+        planner = null
         running = false
-        handler.removeCallbacks(tick)
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun checkSchedules() {
-        val config = Store.load(this)
-        val now = Calendar.getInstance()
-        val dayIndex = now.get(Calendar.DAY_OF_WEEK) - 1
-        val minutesNow = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
-        val dateKey = dateFormat.format(now.time)
-        var changed = false
+    // ------------------------------------------------------------ penjadwal
+
+    private fun loop() {
+        while (alive) {
+            try {
+                tick()
+            } catch (err: Exception) {
+                Log.e(TAG, "tick: ${err.message}")
+            }
+            try {
+                Thread.sleep(TICK_MS)
+            } catch (ignored: InterruptedException) {
+                break
+            }
+        }
+    }
+
+    private fun tick() {
+        val config = currentConfig()
+        val now = System.currentTimeMillis()
+        val toleranceMs = config.registerToleranceSeconds.coerceIn(1, 60) * 1000L
+        pruneSlots(now)
 
         for (schedule in config.schedules) {
             if (!schedule.enabled) continue
             val account = config.accounts.firstOrNull { it.id == schedule.accountId && it.enabled } ?: continue
-            if (dayIndex !in schedule.days) continue
 
-            val target = schedule.hour * 60 + schedule.minute
-            val late = minutesNow - target
-            if (late < 0 || late > config.catchUpMinutes) continue
+            for ((targetAt, dateKey) in candidates(schedule, now)) {
+                if (now < targetAt - PREWARM_LEAD_MS) continue
 
-            val slot = "$dateKey ${schedule.timeText()}"
-            if (schedule.lastSlotKey == slot) continue
-            schedule.lastSlotKey = slot
-            changed = true
+                val slotKey = "$dateKey ${schedule.timeText()}"
+                if (schedule.lastSlotKey == slotKey) continue
 
-            Log.i(TAG, "jadwal ${schedule.label} (${schedule.timeText()}) untuk ${account.label}")
-            Runner.run(this, account, "jadwal ${schedule.timeText()}")
+                if (now > targetAt + toleranceMs) {
+                    recordMissed(schedule, account, targetAt, now, toleranceMs)
+                    continue
+                }
+
+                val key = "${schedule.id}|$targetAt"
+                val slot = slots.getOrPut(key) { Slot(targetAt) }
+                if (slot.started) continue
+
+                if (now < targetAt) {
+                    if (!slot.prewarmed) {
+                        slot.prewarmed = true
+                        val service = AutoService.instance
+                        val opened = service?.launchApp(config.targetPackage) ?: false
+                        Log.i(TAG, "prewarm ${schedule.label}: buka ${config.targetPackage} = $opened")
+                        setStatus("Menyiapkan ORADO untuk ${account.label} (${schedule.timeText()})")
+                    }
+                    continue
+                }
+
+                val started = Runner.register(
+                    context = this,
+                    account = account,
+                    targetAt = targetAt,
+                    toleranceMs = toleranceMs,
+                    trigger = "jadwal ${schedule.timeText()}",
+                    alreadyPrewarmed = slot.prewarmed
+                ) { entry -> onRunFinished(entry) }
+
+                if (started) {
+                    slot.started = true
+                    markSlot(schedule.id, slotKey)
+                    setStatus("Mendaftarkan ${account.label} (${schedule.timeText()})")
+                }
+            }
         }
+    }
 
-        if (changed) Store.save(this, config)
+    /** Jam jadwal untuk hari ini dan besok, agar jadwal lewat tengah malam tetap tertangani. */
+    private fun candidates(schedule: Schedule, now: Long): List<Pair<Long, String>> {
+        val out = mutableListOf<Pair<Long, String>>()
+        val cal = Calendar.getInstance()
+        for (offset in 0..1) {
+            cal.timeInMillis = now
+            cal.add(Calendar.DAY_OF_YEAR, offset)
+            val dayIndex = cal.get(Calendar.DAY_OF_WEEK) - 1
+            if (dayIndex !in schedule.days) continue
+            cal.set(Calendar.HOUR_OF_DAY, schedule.hour)
+            cal.set(Calendar.MINUTE, schedule.minute)
+            cal.set(Calendar.SECOND, 0)
+            cal.set(Calendar.MILLISECOND, 0)
+            out.add(cal.timeInMillis to dateFormat.format(cal.time))
+        }
+        return out
+    }
+
+    /**
+     * Jadwal sudah lewat toleransi tanpa sempat dijalankan. Dicatat sekali agar
+     * pengguna tahu pendaftaran tidak dikirim, lalu slot ditandai selesai.
+     */
+    private fun recordMissed(
+        schedule: Schedule,
+        account: Account,
+        targetAt: Long,
+        now: Long,
+        toleranceMs: Long
+    ) {
+        val lateMs = now - targetAt
+        if (lateMs > STALE_AFTER_MS) return
+
+        markSlot(schedule.id, "${dateFormat.format(Date(targetAt))} ${schedule.timeText()}")
+        val entry = RunEntry(
+            id = Store.newId("run"),
+            accountLabel = account.label,
+            startedAt = now,
+            status = "late",
+            message = "Dilewati: jadwal ${schedule.timeText()} sudah lewat ${lateMs / 1000.0} detik (batas ${toleranceMs / 1000} detik)",
+            lines = listOf(
+                "${clockFormat.format(Date(targetAt))} jadwal ${schedule.timeText()} untuk \"${account.label}\"",
+                "${clockFormat.format(Date(now))} pendaftaran tidak dijalankan karena melewati batas $toleranceMs ms",
+                "Tidak ada ketukan yang dikirim ke ORADO"
+            )
+        )
+        runCatching { Store.addRun(this, entry) }
+        setStatus("Terlambat ${lateMs / 1000.0} detik — ${account.label} dilewati")
+        Log.i(TAG, entry.message)
+    }
+
+    private fun onRunFinished(entry: RunEntry) {
+        val text = when (entry.status) {
+            "ok" -> "Pendaftaran ${entry.accountLabel} selesai"
+            "late" -> "${entry.accountLabel} dilewati: ${entry.message}"
+            else -> "${entry.accountLabel} gagal: ${entry.message}"
+        }
+        setStatus(text)
+        Log.i(TAG, text)
+    }
+
+    private fun markSlot(scheduleId: String, slotKey: String) {
+        runCatching {
+            val fresh = Store.load(this)
+            val target = fresh.schedules.firstOrNull { it.id == scheduleId } ?: return
+            target.lastSlotKey = slotKey
+            Store.save(this, fresh)
+            cachedConfig = null
+        }.onFailure { Log.e(TAG, "markSlot: ${it.message}") }
+    }
+
+    private fun pruneSlots(now: Long) {
+        slots.entries.removeAll { now - it.value.targetAt > 15 * 60_000L }
+    }
+
+    private fun currentConfig(): AppConfig {
+        val now = System.currentTimeMillis()
+        val cached = cachedConfig
+        if (cached != null && now - cachedAt < 1_000L) return cached
+        val fresh = Store.load(this)
+        cachedConfig = fresh
+        cachedAt = now
+        return fresh
+    }
+
+    private fun setStatus(text: String) {
+        runCatching {
+            getSystemService(NotificationManager::class.java)
+                ?.notify(NOTIFICATION_ID, buildNotification(text))
+        }
     }
 
     private fun createChannel() {
@@ -118,7 +283,7 @@ class SchedulerService : Service() {
             "Penjadwal Orado",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Menjalankan skenario login dan pendaftaran turnamen sesuai jadwal"
+            description = "Mengklik daftar turnamen tepat pada jam jadwal, toleransi 5 detik"
         }
         manager.createNotificationChannel(channel)
     }
@@ -130,12 +295,7 @@ class SchedulerService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE
         )
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
-        } else {
-            Notification.Builder(this)
-        }
-        return builder
+        return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Orado Auto Helper")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_menu_recent_history)

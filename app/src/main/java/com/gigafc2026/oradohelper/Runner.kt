@@ -6,8 +6,15 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Menjalankan satu akun: flow login lalu flow daftar, mencatat log dan hasil.
- * Hanya satu eksekusi pada satu waktu agar ketukan tidak bertumpuk.
+ * Menjalankan flow "Daftar turnamen" sekali untuk satu akun.
+ *
+ * Login tidak lagi diotomasi: sesi ORADO tetap tersimpan setelah pengguna
+ * pernah login sendiri, jadi yang perlu diklik saat jadwal tiba hanyalah
+ * langkah pendaftaran turnamen.
+ *
+ * Aturan waktu: penjadwal memanggil [register] tepat pada jam jadwal. Bila
+ * selisih terhadap jadwal sudah melewati `toleranceMs`, tidak ada ketukan yang
+ * dikirim dan hasilnya dicatat berstatus "late" agar terlihat di riwayat.
  */
 object Runner {
 
@@ -15,71 +22,95 @@ object Runner {
     var busy: Boolean = false
         private set
 
-    private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+    private val clock = SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault())
 
-    fun run(
+    /**
+     * @param targetAt epoch millis jam jadwal pendaftaran.
+     * @param alreadyPrewarmed true bila aplikasi target sudah dibuka penjadwal
+     *   beberapa detik sebelumnya, sehingga tidak perlu membuka lagi.
+     * @return true bila permintaan diterima (flow mulai berjalan atau hasilnya
+     *   sudah dicatat); false bila masih ada eksekusi lain atau layanan mati,
+     *   sehingga pemanggil bisa mencoba lagi di putaran berikutnya.
+     */
+    fun register(
         context: Context,
         account: Account,
+        targetAt: Long,
+        toleranceMs: Long,
         trigger: String,
+        alreadyPrewarmed: Boolean,
         onFinish: ((RunEntry) -> Unit)? = null
-    ) {
+    ): Boolean {
+        val appContext = context.applicationContext
         val service = AutoService.instance
         if (service == null) {
-            onFinish?.invoke(
-                RunEntry(
-                    id = Store.newId("run"),
-                    accountLabel = account.label,
-                    startedAt = System.currentTimeMillis(),
-                    status = "error",
-                    message = "Layanan aksesibilitas belum aktif",
-                    lines = listOf("Aktifkan layanan aksesibilitas lebih dulu")
-                )
+            report(
+                appContext,
+                account,
+                "error",
+                "Layanan aksesibilitas belum aktif",
+                listOf("Aktifkan layanan aksesibilitas lebih dulu"),
+                onFinish
             )
-            return
+            return false
         }
-        if (busy) {
-            onFinish?.invoke(
-                RunEntry(
-                    id = Store.newId("run"),
-                    accountLabel = account.label,
-                    startedAt = System.currentTimeMillis(),
-                    status = "error",
-                    message = "Masih ada eksekusi berjalan",
-                    lines = listOf("Tunggu eksekusi sebelumnya selesai")
-                )
+        if (busy) return false
+
+        val config = Store.load(appContext)
+        val steps = config.flows.firstOrNull { it.id == AppConfig.FLOW_REGISTER }?.steps?.toList().orEmpty()
+        val targetPackage = config.targetPackage
+        val tapDelayMs = config.tapDelayMs
+
+        if (steps.isEmpty()) {
+            report(
+                appContext,
+                account,
+                "error",
+                "Skenario \"Daftar turnamen\" belum direkam",
+                listOf("Rekam langkah pendaftaran lebih dulu di kartu Skenario"),
+                onFinish
             )
-            return
+            return true
         }
 
         busy = true
-        val config = Store.load(context)
-        val loginFlow = config.flows.firstOrNull { it.id == AppConfig.FLOW_LOGIN }
-        val registerFlow = config.flows.firstOrNull { it.id == AppConfig.FLOW_REGISTER }
-        val appContext = context.applicationContext
-
         Thread {
             val lines = mutableListOf<String>()
-            val log = { message: String -> lines.add("${timeFormat.format(Date())} $message") }
+            val log = { message: String -> lines.add("${clock.format(Date())} $message") }
             var status = "ok"
             var message = ""
 
             try {
-                log("mulai akun \"${account.label}\" ($trigger)")
-                log("aplikasi target: ${config.targetPackage}")
-                if (!service.launchApp(config.targetPackage)) {
-                    throw IllegalStateException("Aplikasi ${config.targetPackage} tidak bisa dibuka")
-                }
-                Thread.sleep(4000)
+                val startedAt = System.currentTimeMillis()
+                val late = startedAt - targetAt
+                log("mulai daftar akun \"${account.label}\" ($trigger)")
+                log("jadwal ${clock.format(Date(targetAt))} · mulai ${clock.format(Date(startedAt))} · selisih $late ms")
+                log("login dilewati — sesi ORADO dianggap masih aktif")
 
-                loginFlow?.let {
-                    log("flow login: ${it.name} (${it.steps.size} langkah)")
-                    service.runFlow(account, it.steps, config.targetPackage, config.tapDelayMs) { line -> log(line) }
+                if (late > toleranceMs) {
+                    status = "late"
+                    message = "Terlambat $late ms (batas $toleranceMs ms) — pendaftaran tidak dijalankan"
+                    log("DILEWATI: $message")
+                } else {
+                    if (!alreadyPrewarmed) {
+                        log("membuka $targetPackage")
+                        if (!service.launchApp(targetPackage)) {
+                            throw IllegalStateException("Aplikasi $targetPackage tidak bisa dibuka")
+                        }
+                        Thread.sleep(1_500)
+                    }
+
+                    val lateAfterSettle = System.currentTimeMillis() - targetAt
+                    if (lateAfterSettle > toleranceMs) {
+                        status = "late"
+                        message = "Terlambat $lateAfterSettle ms sebelum klik pertama (batas $toleranceMs ms) — tidak ada klik dikirim"
+                        log("DILEWATI: $message")
+                    } else {
+                        log("skenario daftar: ${steps.size} langkah")
+                        service.runFlow(account, steps, targetPackage, tapDelayMs) { line -> log(line) }
+                        log("selesai ${clock.format(Date())} (${System.currentTimeMillis() - targetAt} ms setelah jadwal)")
+                    }
                 }
-                registerFlow?.let {
-                    log("flow daftar: ${it.name} (${it.steps.size} langkah)")
-                    service.runFlow(account, it.steps, config.targetPackage, config.tapDelayMs) { line -> log(line) }
-                }
-                log("selesai")
             } catch (err: Exception) {
                 status = "error"
                 message = err.message ?: "gagal"
@@ -99,5 +130,26 @@ object Runner {
             Store.addRun(appContext, entry)
             onFinish?.invoke(entry)
         }.start()
+        return true
+    }
+
+    private fun report(
+        context: Context,
+        account: Account,
+        status: String,
+        message: String,
+        lines: List<String>,
+        onFinish: ((RunEntry) -> Unit)?
+    ) {
+        val entry = RunEntry(
+            id = Store.newId("run"),
+            accountLabel = account.label,
+            startedAt = System.currentTimeMillis(),
+            status = status,
+            message = message,
+            lines = lines
+        )
+        runCatching { Store.addRun(context, entry) }
+        onFinish?.invoke(entry)
     }
 }
