@@ -23,6 +23,13 @@ object Runner {
     var busy: Boolean = false
         private set
 
+    /**
+     * Jeda setelah pendaftaran sebelum ORADO ditutup. Pendaftaran perlu waktu
+     * untuk terekam di server ORADO; menutup aplikasi terlalu cepat bisa membuat
+     * permintaan ikut terputus.
+     */
+    private const val POST_REGISTER_WAIT_MS = 15_000L
+
     private val clock = SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault())
 
     /**
@@ -128,6 +135,23 @@ object Runner {
                         log("skenario daftar: ${steps.size} langkah")
                         service.runFlow(account, steps, targetPackage, tapDelayMs) { line -> log(line) }
                         log("selesai ${clock.format(Date())} (${System.currentTimeMillis() - targetAt} ms setelah jadwal)")
+
+                        // Beri waktu server ORADO mencatat pendaftaran, lalu rapikan
+                        // perangkat: ORADO ditutup dan layar dikunci lagi.
+                        log("menunggu ${POST_REGISTER_WAIT_MS / 1000} detik sebelum menutup ORADO")
+                        Thread.sleep(POST_REGISTER_WAIT_MS)
+
+                        val closed = runCatching { service.closeApp(targetPackage) }.getOrDefault(false)
+                        log(
+                            if (closed) "ORADO ditutup dan proses latarnya dihentikan"
+                            else "ORADO dipindah ke latar belakang (penutupan penuh ditolak perangkat)"
+                        )
+
+                        val locked = runCatching { service.lockScreen() }.getOrDefault(false)
+                        log(
+                            if (locked) "layar dikunci kembali"
+                            else "kunci layar otomatis butuh Android 9+ — layar akan mati sesuai timeout"
+                        )
                     }
                 }
             } catch (err: Exception) {

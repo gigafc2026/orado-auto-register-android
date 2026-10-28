@@ -81,6 +81,8 @@ Kartu **Penjadwal** → **Mulai penjadwal**. Layanan latar depan memantau jadwal
 | tepat jam:menit:detik jadwal | Flow **Daftar turnamen** dijalankan (pemeriksaan tiap 100 ms) |
 | jadwal + 0…2 detik | Masih dianggap tepat waktu, klik tetap dikirim |
 | lewat 2 detik | Pendaftaran **dibatalkan**, tidak ada klik dikirim, riwayat mencatat “dilewati” |
+| +15 detik setelah daftar | ORADO **ditutup**: tombol HOME lalu `killBackgroundProcesses` menghentikan proses latarnya |
+| setelah ditutup | **Layar dikunci kembali** lewat `GLOBAL_ACTION_LOCK_SCREEN` (Android 9+) |
 
 Jam yang Anda isi adalah jam **pendaftaran turnamen**. Batas 2 detik dipilih karena turnamen ORADO
 biasanya penuh sekitar 15 detik setelah pendaftaran dibuka; nilainya bisa diubah lewat
@@ -201,6 +203,11 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 
 ## Riwayat versi
 
+- **1.9** — Alur dirapikan sampai selesai: setelah pendaftaran, aplikasi menunggu **15 detik** agar
+  pendaftaran terekam server, lalu **menutup ORADO** (HOME + `killBackgroundProcesses`, izin
+  `KILL_BACKGROUND_PROCESSES`) dan **mengunci layar kembali** (`GLOBAL_ACTION_LOCK_SCREEN`, Android 9+;
+  di Android 8 layar dibiarkan mati sesuai timeout). Kedua langkah dicatat di kartu Riwayat, dan tidak
+  dijalankan bila pendaftaran dilewati karena terlambat.
 - **1.8** — Memperbaiki buka PIN yang gagal walau layar sudah menyala: jendela transparan
   `WakeActivity` ternyata menutupi layar kunci dan **menyerap semua ketukan**, sehingga keypad PIN
   tidak pernah menerima sentuhan. Jendela itu kini `FLAG_NOT_TOUCHABLE` sehingga gestur aksesibilitas

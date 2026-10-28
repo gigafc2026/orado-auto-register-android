@@ -109,7 +109,7 @@ class MainActivity : Activity() {
         val active = SchedulerService.running
         return card("Penjadwal").apply {
             addView(small(if (active) "Berjalan — memantau jadwal tiap detik" else "Berhenti", !active))
-            addView(small("Login tidak dijalankan: sesi ORADO dianggap masih aktif. Pendaftaran diklik tepat pada jam jadwal, toleransi ${config.registerToleranceSeconds} detik — setelah itu dilewati."))
+            addView(small("Login tidak dijalankan: sesi ORADO dianggap masih aktif. Pendaftaran diklik tepat pada jam jadwal, toleransi ${config.registerToleranceSeconds} detik — setelah itu dilewati. Setelah daftar, ORADO ditutup 15 detik kemudian dan layar dikunci kembali."))
             val row = horizontal()
             if (active) {
                 row.addView(ghost("Hentikan") {

@@ -2,6 +2,7 @@ package com.gigafc2026.oradohelper
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -174,6 +175,30 @@ class AutoService : AccessibilityService() {
     fun back(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
 
     fun home(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
+
+    /**
+     * Menutup aplikasi target setelah pendaftaran selesai.
+     *
+     * Tanpa root tidak ada cara menghentikan proses yang sedang di latar depan,
+     * jadi aplikasi dipindahkan ke latar belakang dengan tombol HOME lalu proses
+     * latarnya dihentikan lewat `killBackgroundProcesses` (izin normal
+     * KILL_BACKGROUND_PROCESSES). Hasilnya ORADO keluar dari daftar aplikasi
+     * berjalan, bukan hanya ditinggal menumpuk di latar belakang.
+     */
+    fun closeApp(packageName: String): Boolean {
+        home()
+        Thread.sleep(800L)
+        return runCatching {
+            getSystemService(ActivityManager::class.java)?.killBackgroundProcesses(packageName)
+            true
+        }.getOrDefault(false)
+    }
+
+    /** Mengunci layar kembali. Butuh Android 9+ (GLOBAL_ACTION_LOCK_SCREEN). */
+    fun lockScreen(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+        return runCatching { performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) }.getOrDefault(false)
+    }
 
     // ------------------------------------------------------- buka kunci PIN
 
