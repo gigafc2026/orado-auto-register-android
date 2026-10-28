@@ -70,6 +70,15 @@ class WakeActivity : Activity() {
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
+        // Jendela ini menutupi layar kunci. Bila masih bisa disentuh, setiap
+        // ketukan/geseran aksesibilitas akan mendarat di sini dan keypad PIN di
+        // belakangnya tidak pernah menerima apa pun — itulah sebab buka PIN gagal
+        // walau layar sudah menyala. Buat jendela ini tembus sentuhan.
+        window.addFlags(
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        )
+
         val target = intent.getStringExtra(EXTRA_PACKAGE)
             .orEmpty()
             .ifEmpty { runCatching { Store.load(this).targetPackage }.getOrDefault("") }
@@ -104,14 +113,13 @@ class WakeActivity : Activity() {
     /** Mengetik PIN di thread latar, lalu membuka target apa pun hasilnya. */
     private fun typePin(pin: String, target: String) {
         Thread({
-            val unlocked = runCatching {
-                AutoService.instance?.enterKeyguardPin(pin) ?: false
-            }.getOrDefault(false)
-            Log.i(TAG, "buka kunci PIN: ${if (unlocked) "berhasil" else "gagal/ditolak perangkat"}")
-            saveResult(
-                if (unlocked) "PIN diterima, perangkat terbuka"
-                else "PIN gagal — perangkat menolak atau keypad tidak terdeteksi"
-            )
+            val result = runCatching {
+                AutoService.instance?.enterKeyguardPin(pin)
+            }.getOrNull()
+            val unlocked = result?.unlocked == true
+            val detail = result?.detail ?: "layanan aksesibilitas tidak aktif"
+            Log.i(TAG, "buka kunci PIN: ${if (unlocked) "berhasil" else "gagal"} — $detail")
+            saveResult("${if (unlocked) "berhasil" else "gagal"} — $detail")
             Handler(Looper.getMainLooper()).post { openTarget(target) }
         }, "orado-pin").start()
     }

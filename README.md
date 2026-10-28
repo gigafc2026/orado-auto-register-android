@@ -201,6 +201,14 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 
 ## Riwayat versi
 
+- **1.8** — Memperbaiki buka PIN yang gagal walau layar sudah menyala: jendela transparan
+  `WakeActivity` ternyata menutupi layar kunci dan **menyerap semua ketukan**, sehingga keypad PIN
+  tidak pernah menerima sentuhan. Jendela itu kini `FLAG_NOT_TOUCHABLE` sehingga gestur aksesibilitas
+  tembus ke keyguard. Urutan diperbaiki menjadi: bangunkan layar → tunggu `isInteractive` → buang satu
+  gestur kecil (sentuhan pertama sesudah bangun sering tertelan) → **geser ke atas** bila keypad belum
+  tampil → ketik PIN, dengan **3 percobaan**. Setiap tombol dicoba lewat `ACTION_CLICK` lebih dulu,
+  baru diketuk. Alasan kegagalan kini tertulis di Setelan (mis. “keypad PIN tidak tampil setelah
+  geseran”, “sentuhan ditolak”).
 - **1.7** — Menambahkan opsi eksperimental **buka kunci PIN otomatis**: keypad PIN keyguard ditekan
   lewat aksesibilitas (digit dicari di pohon aksesibilitas seluruh jendela, node SystemUI
   diprioritaskan; bila tombol tidak klikabel, ketukan dikirim ke tengah kotaknya) sebelum ORADO

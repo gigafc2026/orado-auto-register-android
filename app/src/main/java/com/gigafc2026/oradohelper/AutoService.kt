@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
@@ -176,6 +177,9 @@ class AutoService : AccessibilityService() {
 
     // ------------------------------------------------------- buka kunci PIN
 
+    /** Hasil percobaan buka kunci; `detail` ditampilkan di kartu Setelan. */
+    data class UnlockResult(val unlocked: Boolean, val detail: String)
+
     /**
      * Mengetik PIN kunci layar dengan menekan keypad milik SystemUI (eksperimental).
      *
@@ -187,28 +191,101 @@ class AutoService : AccessibilityService() {
      *
      * Wajib dipanggil dari thread latar.
      */
-    fun enterKeyguardPin(pin: String): Boolean {
+    fun enterKeyguardPin(pin: String): UnlockResult {
         val digits = pin.filter { it.isDigit() }
-        if (digits.isEmpty()) return false
-        val keyguard = getSystemService(KeyguardManager::class.java) ?: return false
-        if (!keyguard.isKeyguardLocked) return true
+        if (digits.isEmpty()) return UnlockResult(false, "PIN kosong")
 
-        for (digit in digits) {
-            if (!pressKeypadDigit(digit)) {
-                Log.w(TAG, "tombol keypad '$digit' tidak ditemukan pada kunci layar")
-                return false
-            }
-            Thread.sleep(140L)
+        val keyguard = getSystemService(KeyguardManager::class.java)
+            ?: return UnlockResult(false, "KeyguardManager tidak tersedia")
+        if (!keyguard.isKeyguardLocked) return UnlockResult(true, "perangkat sudah terbuka")
+
+        // Pastikan layar benar-benar interaktif sebelum mengirim gestur.
+        val power = getSystemService(PowerManager::class.java)
+        var waited = 0L
+        while (power?.isInteractive != true && waited < 4_000L) {
+            Thread.sleep(150L)
+            waited += 150L
+        }
+        if (power?.isInteractive != true) {
+            Log.w(TAG, "layar belum interaktif setelah $waited ms")
         }
 
+        // Sentuhan pertama sesudah layar dinyalakan dari kondisi mati sering dipakai
+        // untuk membangunkan panel sentuh, jadi dibuang dulu agar geseran/ketukan
+        // sungguhan tidak ikut tertelan.
+        primeTouch()
+
+        var detail = "keypad PIN tidak ditemukan"
+        for (attempt in 1..3) {
+            if (!keyguard.isKeyguardLocked) return UnlockResult(true, "perangkat terbuka")
+
+            if (!hasDigitKey()) {
+                Log.i(TAG, "keypad PIN belum tampil — geser layar kunci (percobaan $attempt)")
+                swipeUpToRevealKeyguard()
+                Thread.sleep(500L)
+                if (!hasDigitKey()) {
+                    detail = "keypad PIN tidak tampil setelah geseran"
+                    continue
+                }
+            }
+
+            if (!typeDigits(digits)) {
+                detail = "tombol keypad tidak bisa ditekan (sentuhan ditolak)"
+                Log.w(TAG, "percobaan $attempt: $detail")
+                Thread.sleep(400L)
+                continue
+            }
+
+            for (i in 0 until 16) {
+                if (!keyguard.isKeyguardLocked) {
+                    return UnlockResult(true, "PIN diterima, perangkat terbuka")
+                }
+                Thread.sleep(250L)
+            }
+            detail = "PIN dikirim tetapi perangkat tetap terkunci"
+        }
+
+        return UnlockResult(!keyguard.isKeyguardLocked, detail)
+    }
+
+    private fun typeDigits(digits: String): Boolean {
+        for (digit in digits) {
+            if (!pressKeypadDigit(digit)) return false
+            Thread.sleep(150L)
+        }
         // Sebagian keyguard memakai tombol centang/enter, sebagian membuka otomatis.
         pressKeypadConfirm()
+        return true
+    }
 
-        repeat(16) {
-            if (!keyguard.isKeyguardLocked) return true
-            Thread.sleep(250L)
+    private fun hasDigitKey(): Boolean = keypadNodes("1").isNotEmpty()
+
+    /**
+     * Membangunkan lapisan sentuh lewat geseran kecil di pojok bawah layar.
+     * Tidak menekan tombol apa pun dan tidak mengubah tampilan.
+     */
+    private fun primeTouch() {
+        repeat(2) {
+            val size = screenSize()
+            val path = Path().apply {
+                moveTo(size.x * 0.02f, size.y * 0.985f)
+                lineTo(size.x * 0.02f, size.y * 0.94f)
+            }
+            runCatching { dispatch(path, 90L) }
+            Thread.sleep(180L)
         }
-        return !keyguard.isKeyguardLocked
+    }
+
+    /** Geser ke atas untuk memunculkan bantalan PIN pada layar kunci. */
+    private fun swipeUpToRevealKeyguard() {
+        val size = screenSize()
+        val path = Path().apply {
+            moveTo(size.x * 0.5f, size.y * 0.86f)
+            lineTo(size.x * 0.5f, size.y * 0.26f)
+        }
+        val sent = dispatch(path, 380L)
+        Log.i(TAG, "geser layar kunci terkirim=$sent")
+        Thread.sleep(350L)
     }
 
     private fun pressKeypadDigit(digit: Char): Boolean {
@@ -230,14 +307,15 @@ class AutoService : AccessibilityService() {
         return false
     }
 
-    /** Klik node; bila tidak klikabel, ketuk tepat di tengah kotaknya. */
+    /**
+     * Klik node lewat ACTION_CLICK lebih dulu (tidak bergantung pada lapisan
+     * sentuh), lalu jatuh ke ketukan di tengah kotak node bila aksi ditolak.
+     */
     private fun clickNode(node: AccessibilityNodeInfo): Boolean {
-        if (node.isClickable) {
-            val clicked = runCatching {
-                node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            }.getOrDefault(false)
-            if (clicked) return true
-        }
+        val clicked = runCatching {
+            node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }.getOrDefault(false)
+        if (clicked) return true
         val bounds = Rect().also { node.getBoundsInScreen(it) }
         if (bounds.isEmpty) return false
         return tapAt(bounds.exactCenterX(), bounds.exactCenterY())
