@@ -64,6 +64,9 @@ class AppConfig {
 
     companion object {
         const val FLOW_REGISTER = "flow_register"
+
+        /** Naikkan bila semantik penyimpanan berubah; dipakai untuk migrasi nilai lama. */
+        const val CONFIG_VERSION = 2
     }
 }
 
@@ -134,6 +137,7 @@ object Store {
     private fun toJson(config: AppConfig): JSONObject = JSONObject().apply {
         put("targetPackage", config.targetPackage)
         put("tapDelayMs", config.tapDelayMs)
+        put("configVersion", AppConfig.CONFIG_VERSION)
         put("registerToleranceSeconds", config.registerToleranceSeconds)
         put("accounts", JSONArray().apply { config.accounts.forEach { put(accountJson(it)) } })
         put("flows", JSONArray().apply { config.flows.forEach { put(flowJson(it)) } })
@@ -193,7 +197,12 @@ object Store {
         val config = AppConfig()
         config.targetPackage = json.optString("targetPackage", "id.co.orado")
         config.tapDelayMs = json.optLong("tapDelayMs", 400)
-        config.registerToleranceSeconds = json.optInt("registerToleranceSeconds", 2)
+        // Versi 1.4 memakai toleransi 2 detik karena turnamen penuh ±15 detik setelah
+        // dibuka. Berkas dari versi lama masih menyimpan toleransi lama (5 detik),
+        // jadi nilainya hanya dipercaya bila berkas sudah ditulis versi terbaru.
+        val configVersion = json.optInt("configVersion", 0)
+        config.registerToleranceSeconds =
+            if (configVersion >= AppConfig.CONFIG_VERSION) json.optInt("registerToleranceSeconds", 2) else 2
 
         val accounts = json.optJSONArray("accounts") ?: JSONArray()
         for (i in 0 until accounts.length()) {
