@@ -1,7 +1,21 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+// Kunci rilis dibaca dari keystore.properties di root proyek. Berkas itu dan
+// release.keystore sengaja tidak di-commit: siapa pun yang memilikinya bisa
+// menerbitkan pembaruan atas nama aplikasi ini.
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.exists()) {
+        FileInputStream(keystorePropsFile).use { load(it) }
+    }
+}
+val hasSigningKey = keystorePropsFile.exists()
 
 android {
     namespace = "com.gigafc2026.oradohelper"
@@ -11,8 +25,19 @@ android {
         applicationId = "com.gigafc2026.oradohelper"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
+    }
+
+    signingConfigs {
+        create("release") {
+            if (hasSigningKey) {
+                storeFile = rootProject.file(keystoreProps.getProperty("storeFile", "release.keystore"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
     }
 
     compileOptions {
@@ -27,6 +52,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = if (hasSigningKey) signingConfigs.getByName("release") else null
         }
     }
 

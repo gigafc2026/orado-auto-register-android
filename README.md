@@ -111,6 +111,32 @@ Pasang ke ponsel:
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
+### Rilis bertanda tangan
+
+Kunci rilis **tidak** disertakan di repo: `release.keystore`, `keystore.properties`, dan berkas
+`*.jks`/`*.keystore` masuk `.gitignore`. Buat kuncinya sekali, lalu **simpan cadangannya** — tanpa
+berkas itu Anda tidak bisa menerbitkan pembaruan yang bisa dipasang menimpa versi lama.
+
+```bash
+keytool -genkeypair -keystore release.keystore -alias orado-helper \
+  -keyalg RSA -keysize 2048 -validity 10950
+printf 'storeFile=release.keystore\nstorePassword=<sandi>\nkeyAlias=orado-helper\nkeyPassword=<sandi>\n' \
+  > keystore.properties
+./gradlew assembleRelease     # app/build/outputs/apk/release/app-release.apk
+```
+
+Bila `keystore.properties` tidak ada, `assembleRelease` tetap berjalan tetapi menghasilkan APK tanpa
+tanda tangan. Verifikasi hasilnya:
+
+```bash
+$ANDROID_HOME/build-tools/34.0.0/apksigner verify --print-certs \
+  app/build/outputs/apk/release/app-release.apk
+```
+
+APK rilis ditandatangani dengan kunci berbeda dari build debug, jadi memasangnya di ponsel yang
+sudah punya versi debug akan ditolak (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`). Uninstall versi lama
+dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
+
 ### Catatan build
 
 - **Tanpa dependensi eksternal** — hanya API framework Android (Activity, LinearLayout, AlertDialog),
@@ -150,6 +176,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## Riwayat versi
 
+- **1.5** — Menambahkan **logo/ikon peluncur** adaptif (kartu domino putih dengan lima pip di atas
+  latar gelap dan lingkaran ketuk biru) dalam bentuk vektor, sehingga tetap tajam di semua kepadatan
+  layar tanpa satu pun berkas PNG. Build rilis kini **ditandatangani** memakai `release.keystore`
+  yang dibaca dari `keystore.properties`; keduanya tidak di-commit.
 - **1.4** — Waktu pendaftaran kini berpresisi **detik** (HH:mm:ss) dan bisa diisi saat membuat jadwal.
   ORADO dibuka **1 menit** sebelum jadwal (sebelumnya 20 detik), pemeriksaan jadwal dirapatkan ke
   **100 ms**, dan toleransi keterlambatan dipersempit menjadi **2 detik** karena turnamen penuh

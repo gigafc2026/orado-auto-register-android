@@ -8,3 +8,9 @@ captures/
 .cxx/
 *.apk
 *.keystore
+
+# Kunci penandatanganan rilis — jangan di-commit
+*.jks
+*.keystore
+keystore.properties
+logo-preview.png
