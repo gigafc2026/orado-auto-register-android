@@ -66,8 +66,10 @@ Alur yang disarankan:
 
 ### 4. Buat jadwal
 
-Kartu **Jadwal** → **+ Tambah jadwal** → nama, akun, jam, hari. Satu jadwal terikat satu akun, jadi
-"akun A pukul 19:55, akun B pukul 20:10" cukup dibuat dua jadwal.
+Kartu **Jadwal** → **+ Tambah jadwal** → nama, akun, jam:menit, **detik**, hari. Detik ikut diatur
+karena turnamen penuh dalam hitungan detik; tanpa presisi detik, klik bisa mendarat terlalu awal
+(tombol belum aktif) atau terlalu lambat (kuota habis). Satu jadwal terikat satu akun, jadi
+"akun A 19:55:00, akun B 20:10:00" cukup dibuat dua jadwal.
 
 ### 5. Nyalakan penjadwal
 
@@ -75,14 +77,15 @@ Kartu **Penjadwal** → **Mulai penjadwal**. Layanan latar depan memantau jadwal
 
 | Waktu | Yang terjadi |
 | --- | --- |
-| jadwal − 20 detik | Aplikasi ORADO dibuka/dipanaskan agar tidak ada waktu terpakai saat jadwal tiba |
-| tepat jam jadwal | Flow **Daftar turnamen** dijalankan |
-| jadwal + 0…5 detik | Masih dianggap tepat waktu, klik tetap dikirim |
-| lewat 5 detik | Pendaftaran **dibatalkan**, tidak ada klik dikirim, riwayat mencatat “dilewati” |
+| jadwal − 1 menit | Aplikasi ORADO dibuka/dipanaskan agar tidak ada waktu terpakai saat jadwal tiba |
+| tepat jam:menit:detik jadwal | Flow **Daftar turnamen** dijalankan (pemeriksaan tiap 100 ms) |
+| jadwal + 0…2 detik | Masih dianggap tepat waktu, klik tetap dikirim |
+| lewat 2 detik | Pendaftaran **dibatalkan**, tidak ada klik dikirim, riwayat mencatat “dilewati” |
 
-Jam yang Anda isi adalah jam **pendaftaran turnamen**, bukan jam login. Batas 5 detik bisa diubah
-lewat `registerToleranceSeconds` di `config.json`, tetapi jangan diperbesar bila turnamen menutup
-pendaftaran tepat waktu.
+Jam yang Anda isi adalah jam **pendaftaran turnamen**. Batas 2 detik dipilih karena turnamen ORADO
+biasanya penuh sekitar 15 detik setelah pendaftaran dibuka; nilainya bisa diubah lewat
+`registerToleranceSeconds` di `config.json`, tetapi memperbesarnya hampir pasti membuat pendaftaran
+gagal karena kuota sudah habis.
 
 Tombol **Jalankan** pada jadwal menjalankan pendaftaran segera untuk uji coba. Hasil dan log langkah
 muncul di kartu **Riwayat**.
@@ -127,8 +130,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - **Sesi login harus tetap hidup.** Aplikasi tidak pernah mengisi username/password. Bila sesi ORADO
   keluar sendiri (logout, ganti perangkat, pembaruan aplikasi), halaman yang direkam tidak muncul dan
   pendaftaran gagal — login manual dulu sebelum jadwal.
-- **Satu perangkat, satu akun per jam.** Eksekusi dijalankan bergantian. Dua akun pada jam yang sama
-  tidak mungkin dua-duanya selesai dalam 5 detik, jadi beri jarak minimal satu menit antar akun.
+- **Satu perangkat, satu akun per jadwal.** Eksekusi dijalankan bergantian. Dua akun pada detik yang
+  sama tidak mungkin dua-duanya selesai dalam 2 detik, jadi beri jarak minimal satu menit antar akun.
 - **Ketikan di aplikasi non-native** (Flutter/Unity/WebView) bisa ditolak `ACTION_SET_TEXT`; aplikasi
   otomatis mencoba jalur tempel papan klip.
 - **Baterai & izin.** Layanan latar depan dan aksesibilitas memakai daya; sebagian ponsel (Xiaomi,
@@ -147,6 +150,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## Riwayat versi
 
+- **1.4** — Waktu pendaftaran kini berpresisi **detik** (HH:mm:ss) dan bisa diisi saat membuat jadwal.
+  ORADO dibuka **1 menit** sebelum jadwal (sebelumnya 20 detik), pemeriksaan jadwal dirapatkan ke
+  **100 ms**, dan toleransi keterlambatan dipersempit menjadi **2 detik** karena turnamen penuh
+  sekitar 15 detik setelah pendaftaran dibuka.
 - **1.3** — Alur diubah: **login tidak lagi dijalankan** karena sesi ORADO tetap tersimpan. Yang
   dijadwalkan hanya klik **Daftar turnamen**, dikirim tepat pada jam jadwal dengan toleransi maksimal
   5 detik; lewat dari itu pendaftaran dibatalkan dan dicatat “dilewati”. Pemeriksaan jadwal diperketat
@@ -170,7 +177,7 @@ app/src/main/java/com/gigafc2026/oradohelper/
   AutoService.kt        AccessibilityService: ketuk, ketik, swipe, jalankan langkah
   RecorderOverlay.kt    panel mengambang untuk merekam langkah
   Runner.kt             menjalankan flow daftar turnamen + mencatat log
-  SchedulerService.kt   penjadwal 200 ms: prewarm 20 dtk, klik tepat jadwal, batas 5 dtk
+  SchedulerService.kt   penjadwal 100 ms: prewarm 1 mnt, klik tepat jadwal, batas 2 dtk
   BootReceiver.kt       menyalakan penjadwal setelah ponsel dinyalakan
   Config.kt             model data + penyimpanan JSON di penyimpanan privat
 ```

@@ -424,6 +424,12 @@ class MainActivity : Activity() {
         }
         var hour = 19
         var minute = 55
+        val secondInput = EditText(this).apply {
+            setText("0")
+            hint = "0"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setTextColor(textColor)
+        }
         val timeButton = Button(this).apply {
             text = String.format(Locale.getDefault(), "Jam: %02d:%02d", hour, minute)
             setOnClickListener {
@@ -460,9 +466,11 @@ class MainActivity : Activity() {
         layout.addView(label("Akun"))
         layout.addView(spinner)
         layout.addView(timeButton)
+        layout.addView(label("Detik (0–59) — untuk akurasi klik"))
+        layout.addView(secondInput)
         layout.addView(label("Hari"))
         layout.addView(daysRow)
-        layout.        addView(small("Waktu mengikuti zona waktu perangkat. Login tidak dijalankan (sesi ORADO dianggap aktif). Pendaftaran diklik tepat pada jam jadwal; lewat ${config.registerToleranceSeconds} detik pendaftaran dilewati."))
+        layout.        addView(small("Waktu mengikuti zona waktu perangkat hingga detik. ORADO dibuka 1 menit sebelum jadwal, lalu daftar diklik tepat pada jam jadwal; lewat ${config.registerToleranceSeconds} detik pendaftaran dilewati."))
 
         AlertDialog.Builder(this)
             .setTitle("Jadwal baru")
@@ -481,6 +489,7 @@ class MainActivity : Activity() {
                         accountId = account.id,
                         hour = hour,
                         minute = minute,
+                        second = secondInput.text.toString().toIntOrNull()?.coerceIn(0, 59) ?: 0,
                         days = days
                     )
                 )

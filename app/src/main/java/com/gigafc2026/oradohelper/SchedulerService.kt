@@ -19,12 +19,13 @@ import java.util.Locale
  * Penjadwal pendaftaran turnamen.
  *
  * Alur:
- * 1. 20 detik sebelum jadwal, aplikasi ORADO dibuka/dipanaskan supaya tidak ada
+ * 1. 1 menit sebelum jadwal, aplikasi ORADO dibuka/dipanaskan supaya tidak ada
  *    waktu terpakai untuk membuka aplikasi saat jadwal tiba.
- * 2. Tepat pada jam jadwal, flow "Daftar turnamen" dijalankan.
+ * 2. Tepat pada jam jadwal (presisi detik), flow "Daftar turnamen" dijalankan.
  * 3. Bila klik pertama baru bisa dikirim lebih dari `registerToleranceSeconds`
- *    (5 detik) setelah jadwal, pendaftaran dibatalkan dan dicatat "terlambat";
- *    tidak ada ketukan yang dikirim.
+ *    (2 detik) setelah jadwal, pendaftaran dibatalkan dan dicatat "terlambat";
+ *    tidak ada ketukan yang dikirim. Turnamen ORADO penuh sekitar 15 detik
+ *    setelah pendaftaran dibuka, jadi keterlambatan sekecil apa pun mahal.
  *
  * Login tidak dijalankan sama sekali karena sesi ORADO diasumsikan masih aktif.
  */
@@ -35,14 +36,14 @@ class SchedulerService : Service() {
         private const val CHANNEL_ID = "orado_scheduler"
         private const val NOTIFICATION_ID = 1001
 
-        /** Putaran pemeriksaan; 200 ms agar jadwal tidak terlewat beberapa detik. */
-        private const val TICK_MS = 200L
+        /** Putaran pemeriksaan; 100 ms agar klik sedekat mungkin dengan detik jadwal. */
+        private const val TICK_MS = 100L
 
-        /** Aplikasi target dibuka selamanya ini sebelum jam jadwal. */
-        private const val PREWARM_LEAD_MS = 20_000L
+        /** Aplikasi target dibuka 1 menit sebelum jam jadwal. */
+        private const val PREWARM_LEAD_MS = 60_000L
 
-        /** Batas umur jadwal yang sudah lewat sebelum dianggap usang (tidak dicatat). */
-        private const val STALE_AFTER_MS = 60_000L
+        /** Batas umur jadwal lewat untuk dicatat sebagai terlewat (turnamen penuh ±15 dtk). */
+        private const val STALE_AFTER_MS = 15_000L
 
         @Volatile
         var running: Boolean = false
@@ -195,7 +196,7 @@ class SchedulerService : Service() {
             if (dayIndex !in schedule.days) continue
             cal.set(Calendar.HOUR_OF_DAY, schedule.hour)
             cal.set(Calendar.MINUTE, schedule.minute)
-            cal.set(Calendar.SECOND, 0)
+            cal.set(Calendar.SECOND, schedule.second)
             cal.set(Calendar.MILLISECOND, 0)
             out.add(cal.timeInMillis to dateFormat.format(cal.time))
         }
@@ -283,7 +284,7 @@ class SchedulerService : Service() {
             "Penjadwal Orado",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Mengklik daftar turnamen tepat pada jam jadwal, toleransi 5 detik"
+            description = "Mengklik daftar turnamen tepat pada jam jadwal, toleransi 2 detik"
         }
         manager.createNotificationChannel(channel)
     }

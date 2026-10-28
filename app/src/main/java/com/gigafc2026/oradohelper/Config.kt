@@ -45,10 +45,11 @@ class AppConfig {
     var tapDelayMs: Long = 400
 
     /**
-     * Batas keterlambatan pendaftaran dalam detik. Penjadwal hanya menjalankan
-     * flow daftar bila selisih terhadap jadwal belum melewati nilai ini.
+     * Batas keterlambatan pendaftaran dalam detik. Turnamen ORADO biasanya penuh
+     * sekitar 15 detik setelah pendaftaran dibuka, jadi klik hanya dikirim bila
+     * selisih terhadap jadwal belum melewati nilai ini.
      */
-    var registerToleranceSeconds: Int = 5
+    var registerToleranceSeconds: Int = 2
 
     val accounts: MutableList<Account> = mutableListOf()
 
@@ -75,11 +76,12 @@ class Schedule(
     var enabled: Boolean = true,
     var hour: Int = 19,
     var minute: Int = 55,
+    var second: Int = 0,
     var days: MutableList<Int> = mutableListOf(0, 1, 2, 3, 4, 5, 6),
     var registerFlowId: String = AppConfig.FLOW_REGISTER,
     var lastSlotKey: String? = null
 ) {
-    fun timeText(): String = String.format("%02d:%02d", hour, minute)
+    fun timeText(): String = String.format("%02d:%02d:%02d", hour, minute, second)
 
     fun daysText(): String {
         if (days.isEmpty() || days.size == 7) return "setiap hari"
@@ -172,6 +174,7 @@ object Store {
         put("enabled", schedule.enabled)
         put("hour", schedule.hour)
         put("minute", schedule.minute)
+        put("second", schedule.second)
         put("days", JSONArray(schedule.days))
         put("registerFlowId", schedule.registerFlowId)
         schedule.lastSlotKey?.let { put("lastSlotKey", it) }
@@ -190,7 +193,7 @@ object Store {
         val config = AppConfig()
         config.targetPackage = json.optString("targetPackage", "id.co.orado")
         config.tapDelayMs = json.optLong("tapDelayMs", 400)
-        config.registerToleranceSeconds = json.optInt("registerToleranceSeconds", 5)
+        config.registerToleranceSeconds = json.optInt("registerToleranceSeconds", 2)
 
         val accounts = json.optJSONArray("accounts") ?: JSONArray()
         for (i in 0 until accounts.length()) {
@@ -249,6 +252,7 @@ object Store {
                     enabled = o.optBoolean("enabled", true),
                     hour = o.optInt("hour", 19),
                     minute = o.optInt("minute", 55),
+                    second = o.optInt("second", 0).coerceIn(0, 59),
                     days = if (days.isEmpty()) mutableListOf(0, 1, 2, 3, 4, 5, 6) else days,
                     registerFlowId = AppConfig.FLOW_REGISTER,
                     lastSlotKey = if (o.has("lastSlotKey")) o.optString("lastSlotKey") else null
