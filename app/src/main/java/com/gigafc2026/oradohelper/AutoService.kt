@@ -38,6 +38,16 @@ class AutoService : AccessibilityService() {
         private val CONFIRM_WORDS =
             listOf("enter", "centang", "ok", "done", "masuk", "confirm", "selesai")
 
+        /**
+         * Label tombol "tutup semua" di layar Recent Apps. Teksnya berbeda antar
+         * OEM (AOSP: "Hapus semua" / "Clear all"; Samsung: "Tutup semua").
+         */
+        private val CLEAR_ALL_WORDS = listOf(
+            "hapus semua", "tutup semua", "bersihkan semua", "kosongkan semua",
+            "hapus semua aplikasi", "tutup semua aplikasi",
+            "clear all", "close all", "remove all", "dismiss all", "end all"
+        )
+
         @Volatile
         var instance: AutoService? = null
             private set
@@ -176,22 +186,120 @@ class AutoService : AccessibilityService() {
 
     fun home(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
 
+    /** Hasil penutupan aplikasi target; `detail` dicatat di kartu Riwayat. */
+    data class CloseResult(val closed: Boolean, val detail: String)
+
     /**
      * Menutup aplikasi target setelah pendaftaran selesai.
      *
-     * Tanpa root tidak ada cara menghentikan proses yang sedang di latar depan,
-     * jadi aplikasi dipindahkan ke latar belakang dengan tombol HOME lalu proses
-     * latarnya dihentikan lewat `killBackgroundProcesses` (izin normal
-     * KILL_BACKGROUND_PROCESSES). Hasilnya ORADO keluar dari daftar aplikasi
-     * berjalan, bukan hanya ditinggal menumpuk di latar belakang.
+     * Cara utama: **Recent Apps → "Hapus semua"**. Tombol HOME saja tidak cukup —
+     * aplikasi hanya di-minimize dan kartunya tetap menumpuk di Recent Apps, persis
+     * seperti yang terlihat di perangkat. Setelah task ORADO dibuang dari Recent
+     * Apps, sisa proses yang masih di-cache juga dihentikan lewat
+     * `killBackgroundProcesses` (izin normal KILL_BACKGROUND_PROCESSES).
+     *
+     * Bila perangkat tidak punya Recent Apps/tombol tersebut, jalur lama dipakai:
+     * HOME lalu hentikan proses latar.
      */
-    fun closeApp(packageName: String): Boolean {
+    fun closeApp(packageName: String): CloseResult {
+        clearAllFromRecents(packageName)?.let { result ->
+            if (result.closed) {
+                runCatching {
+                    getSystemService(ActivityManager::class.java)?.killBackgroundProcesses(packageName)
+                }
+            }
+            return result
+        }
+
         home()
         Thread.sleep(800L)
-        return runCatching {
+        val killed = runCatching {
             getSystemService(ActivityManager::class.java)?.killBackgroundProcesses(packageName)
             true
         }.getOrDefault(false)
+        return if (killed) {
+            CloseResult(
+                true,
+                "ORADO ditutup lewat HOME lalu proses latarnya dihentikan " +
+                    "(tombol \"Hapus semua\" tidak ditemukan di Recent Apps)"
+            )
+        } else {
+            CloseResult(false, "ORADO hanya dipindah ke latar belakang — perangkat menolak penutupan")
+        }
+    }
+
+    /**
+     * Recent Apps → "Hapus semua": menghapus task ORADO dari daftar aplikasi
+     * terakhir, bukan sekadar memindahkannya ke belakang.
+     *
+     * @return hasil bila Recent Apps bisa dibuka, null bila tidak tersedia sama
+     *   sekali sehingga pemanggil memakai jalur HOME + killBackgroundProcesses.
+     */
+    private fun clearAllFromRecents(targetPackage: String): CloseResult? {
+        if (!performGlobalAction(GLOBAL_ACTION_RECENTS)) return null
+        Thread.sleep(900L)
+
+        var button = clearAllNodes().firstOrNull()
+        if (button == null) {
+            // Sebagian OEM menaruh tombol di ujung daftar kartu; geser sekali lalu cari lagi.
+            swipe(0.5, 0.72, 0.5, 0.3, 260L)
+            Thread.sleep(500L)
+            button = clearAllNodes().firstOrNull()
+        }
+        if (button == null || !clickNode(button)) {
+            home()
+            Thread.sleep(500L)
+            return null
+        }
+
+        Thread.sleep(900L)
+        return if (foregroundPackage() == targetPackage) {
+            CloseResult(false, "tombol \"Hapus semua\" ditekan tetapi ORADO masih di depan")
+        } else {
+            CloseResult(true, "ORADO ditutup lewat Recent Apps → \"Hapus semua\"")
+        }
+    }
+
+    /** Paket aplikasi yang sedang di depan (launcher bila sudah kembali ke home). */
+    private fun foregroundPackage(): String? = runCatching {
+        rootInActiveWindow?.packageName?.toString()
+    }.getOrNull()
+
+    /** Node tombol "tutup semua" dari semua jendela Recent Apps. */
+    private fun clearAllNodes(): List<AccessibilityNodeInfo> {
+        val found = mutableListOf<AccessibilityNodeInfo>()
+        val roots = mutableListOf<AccessibilityNodeInfo>()
+        runCatching { windows }.getOrNull().orEmpty().forEach { window ->
+            runCatching { window.root }.getOrNull()?.let { roots.add(it) }
+        }
+        rootInActiveWindow?.let { roots.add(it) }
+        for (root in roots) collectClearAll(root, found, 0)
+        return found
+    }
+
+    private fun collectClearAll(
+        node: AccessibilityNodeInfo,
+        out: MutableList<AccessibilityNodeInfo>,
+        depth: Int
+    ) {
+        if (depth > 40 || out.size >= 4) return
+        // Jendela milik aplikasi ini tidak boleh ikut dicari.
+        if (node.packageName?.toString() == packageName) return
+        if (!node.isVisibleToUser) return
+        val texts = listOfNotNull(node.text, node.contentDescription)
+            .map { it.toString().lowercase().trim() }
+            .filter { it.isNotEmpty() }
+        val id = node.viewIdResourceName?.lowercase().orEmpty()
+        val byText = texts.any { text -> CLEAR_ALL_WORDS.any { word -> text.contains(word) } }
+        val byId = id.contains("clear_all") || id.contains("clearall") || id.contains("dismiss_all")
+        if (byText || byId) {
+            out.add(node)
+            return
+        }
+        for (i in 0 until node.childCount) {
+            val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+            collectClearAll(child, out, depth + 1)
+        }
     }
 
     /** Mengunci layar kembali. Butuh Android 9+ (GLOBAL_ACTION_LOCK_SCREEN). */

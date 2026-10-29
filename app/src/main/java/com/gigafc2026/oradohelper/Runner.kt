@@ -144,11 +144,8 @@ object Runner {
                         log("menunggu ${POST_REGISTER_WAIT_MS / 1000} detik sebelum menutup ORADO")
                         Thread.sleep(POST_REGISTER_WAIT_MS)
 
-                        val closed = runCatching { service.closeApp(targetPackage) }.getOrDefault(false)
-                        log(
-                            if (closed) "ORADO ditutup dan proses latarnya dihentikan"
-                            else "ORADO dipindah ke latar belakang (penutupan penuh ditolak perangkat)"
-                        )
+                        val close = runCatching { service.closeApp(targetPackage) }.getOrNull()
+                        log(close?.detail ?: "penutupan ORADO tidak bisa dijalankan (layanan aksesibilitas berhenti)")
 
                         val locked = runCatching { service.lockScreen() }.getOrDefault(false)
                         log(

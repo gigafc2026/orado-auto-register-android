@@ -204,6 +204,14 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 
 ## Riwayat versi
 
+- **1.12** — ORADO kini benar-benar **ditutup**, bukan hanya di-minimize. Cara lama (HOME +
+  `killBackgroundProcesses`) meninggalkan kartu ORADO di daftar aplikasi terakhir dan sebagian OEM
+  mengembalikannya dari cache, jadi hasilnya terlihat seperti “hanya di-back”. Sekarang setelah jeda 15
+  detik, aplikasi membuka **Recent Apps** (`GLOBAL_ACTION_RECENTS`) dan menekan tombol **"Hapus semua"**
+  (label dicari dalam beberapa bahasa/OEM: Hapus semua, Tutup semua, Clear all, Close all, termasuk
+  lewat `viewId` `clear_all`), lalu menghentikan sisa proses yang masih di-cache. Bila Recent Apps atau
+  tombolnya tidak ada, jalur HOME + `killBackgroundProcesses` tetap dipakai dan alasannya dicatat di
+  Riwayat. Catatan: "Hapus semua" menutup **semua** kartu di Recent Apps, bukan hanya ORADO.
 - **1.11** — Memperbaiki **buka PIN yang gagal sejak 1.9**. Sejak 1.9 aplikasi mengunci layar
   sendiri setelah pendaftaran; akibatnya saat jadwal berikutnya tiba perangkat sedang **tidur**, dan
   gestur yang dikirim ke display yang belum menyala dibuang sistem tanpa error. Kini `WakeActivity`
