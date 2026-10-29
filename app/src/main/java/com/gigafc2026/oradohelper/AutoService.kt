@@ -224,15 +224,15 @@ class AutoService : AccessibilityService() {
             ?: return UnlockResult(false, "KeyguardManager tidak tersedia")
         if (!keyguard.isKeyguardLocked) return UnlockResult(true, "perangkat sudah terbuka")
 
-        // Pastikan layar benar-benar interaktif sebelum mengirim gestur.
-        val power = getSystemService(PowerManager::class.java)
-        var waited = 0L
-        while (power?.isInteractive != true && waited < 4_000L) {
-            Thread.sleep(150L)
-            waited += 150L
-        }
-        if (power?.isInteractive != true) {
-            Log.w(TAG, "layar belum interaktif setelah $waited ms")
+        // Sejak versi 1.9 aplikasi mengunci layar sendiri setelah pendaftaran, jadi
+        // saat jadwal berikutnya tiba perangkat hampir selalu sedang tidur. Layar
+        // harus benar-benar menyala lebih dulu: selama display mati, semua gestur
+        // aksesibilitas dibuang sistem tanpa error — inilah sebab buka PIN gagal
+        // walau sebelumnya (saat layar dibiarkan menyala) berjalan lancar.
+        if (!wakeScreenForUnlock()) {
+            val detail = "layar tidak mau menyala — gestur tidak bisa dikirim"
+            Log.w(TAG, detail)
+            return UnlockResult(false, detail)
         }
 
         // Sentuhan pertama sesudah layar dinyalakan dari kondisi mati sering dipakai
@@ -284,6 +284,37 @@ class AutoService : AccessibilityService() {
     }
 
     private fun hasDigitKey(): Boolean = keypadNodes("1").isNotEmpty()
+
+    /**
+     * Menyalakan display dari kondisi tidur lalu menunggu sampai benar-benar
+     * interaktif. Wakelock ini jaring pengaman: jalur utama tetap
+     * `setTurnScreenOn` di WakeActivity, tetapi pada banyak perangkat display baru
+     * siap beberapa detik setelah permintaan bangun. Wakelock sengaja dibiarkan
+     * habis sendiri (30 detik) agar layar tidak sempat mati lagi saat PIN diketik.
+     */
+    private fun wakeScreenForUnlock(): Boolean {
+        val power = getSystemService(PowerManager::class.java) ?: return true
+        if (power.isInteractive) return true
+
+        runCatching {
+            @Suppress("DEPRECATION")
+            power.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                "OradoAuto:unlock"
+            ).acquire(30_000L)
+        }.onFailure { Log.w(TAG, "wakelock buka kunci: ${it.message}") }
+
+        var waited = 0L
+        while (!power.isInteractive && waited < 8_000L) {
+            Thread.sleep(150L)
+            waited += 150L
+        }
+        Log.i(TAG, "layar interaktif=${power.isInteractive} setelah $waited ms")
+        if (!power.isInteractive) return false
+        // Panel sentuh biasanya baru siap sesaat setelah display menyala.
+        Thread.sleep(400L)
+        return true
+    }
 
     /**
      * Membangunkan lapisan sentuh lewat geseran kecil di pojok bawah layar.
@@ -371,6 +402,11 @@ class AutoService : AccessibilityService() {
         depth: Int
     ) {
         if (depth > 40 || system.size >= 6) return
+        // Jendela milik aplikasi ini (panel rekam, kartu Ketik) tidak boleh ikut
+        // dicari: label seperti "1 langkah" bisa disangka tombol keypad sehingga
+        // PIN tidak pernah sampai ke keyguard.
+        if (node.packageName?.toString() == packageName) return
+        if (!node.isVisibleToUser) return
         val values = listOfNotNull(node.text, node.contentDescription)
             .map { it.toString().trim() }
             .filter { it.isNotEmpty() }

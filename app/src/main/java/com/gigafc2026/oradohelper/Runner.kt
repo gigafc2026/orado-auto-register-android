@@ -112,7 +112,10 @@ object Runner {
                     val keyguard = appContext.getSystemService(KeyguardManager::class.java)
                     if (keyguard?.isKeyguardLocked == true && config.pinUnlockEnabled) {
                         // Beri kesempatan WakeActivity menyelesaikan pengetikan PIN.
-                        for (attempt in 0 until 12) {
+                        // Sejak versi 1.9 layar dikunci aplikasi sendiri setelah
+                        // pendaftaran, jadi perangkat biasanya masih tidur saat jadwal
+                        // tiba dan display butuh beberapa detik untuk siap.
+                        for (attempt in 0 until 24) {
                             if (!keyguard.isKeyguardLocked) break
                             Thread.sleep(250L)
                         }

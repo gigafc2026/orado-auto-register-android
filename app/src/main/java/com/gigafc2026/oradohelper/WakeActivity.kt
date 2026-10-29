@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import android.view.WindowManager
 
@@ -43,6 +44,12 @@ class WakeActivity : Activity() {
 
         /** Batas waktu percobaan buka kunci PIN. */
         private const val PIN_TIMEOUT_MS = 8_000L
+
+        /**
+         * Jaring pengaman: target tetap dibuka bila buka kunci tidak pernah selesai
+         * (mis. layanan aksesibilitas mati setelah pembaruan aplikasi).
+         */
+        private const val PIN_SETTLE_TIMEOUT_MS = 25_000L
 
         fun launch(context: Context, targetPackage: String) {
             val intent = Intent(context, WakeActivity::class.java)
@@ -87,25 +94,24 @@ class WakeActivity : Activity() {
         val pin = if (config?.pinUnlockEnabled == true) config.lockPin.filter { it.isDigit() } else ""
 
         val keyguard = getSystemService(KeyguardManager::class.java)
-        if (keyguard != null && keyguard.isKeyguardLocked) {
-            Log.i(TAG, "keyguard terkunci (aman=${keyguard.isDeviceLocked}) pin=${pin.isNotEmpty()}")
-            keyguard.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
-                override fun onDismissSucceeded() = openTarget(target)
-                override fun onDismissError() = openTarget(target)
-                override fun onDismissCancelled() = openTarget(target)
-            })
+            if (keyguard != null && keyguard.isKeyguardLocked) {
+                Log.i(TAG, "keyguard terkunci (aman=${keyguard.isDeviceLocked}) pin=${pin.isNotEmpty()}")
+                requestDismiss()
 
-            if (pin.isNotEmpty()) {
-                // Bantalan PIN baru tampil setelah permintaan di atas; ketik sesudah jeda.
-                Handler(Looper.getMainLooper()).postDelayed({ typePin(pin, target) }, PIN_DELAY_MS)
-                Handler(Looper.getMainLooper())
-                    .postDelayed({ openTarget(target) }, PIN_DELAY_MS + PIN_TIMEOUT_MS)
-            } else {
-                // Jaring pengaman: bila callback tidak pernah datang, tetap buka target.
-                Handler(Looper.getMainLooper()).postDelayed({ openTarget(target) }, HOLD_MS)
+                if (pin.isNotEmpty()) {
+                    // Sejak versi 1.9 layar dikunci oleh aplikasi sendiri setelah
+                    // pendaftaran, jadi saat jadwal datang display baru mulai bangun
+                    // dan permintaan dismiss di atas biasanya dibatalkan sistem.
+                    // Pengetikan PIN menunggu display hidup lalu meminta dismiss lagi.
+                    Handler(Looper.getMainLooper()).postDelayed({ typePin(pin, target) }, 300L)
+                    Handler(Looper.getMainLooper())
+                        .postDelayed({ openTarget(target) }, PIN_SETTLE_TIMEOUT_MS)
+                } else {
+                    // Jaring pengaman: bila callback tidak pernah datang, tetap buka target.
+                    Handler(Looper.getMainLooper()).postDelayed({ openTarget(target) }, HOLD_MS)
+                }
+                return
             }
-            return
-        }
 
         openTarget(target)
     }
@@ -113,15 +119,60 @@ class WakeActivity : Activity() {
     /** Mengetik PIN di thread latar, lalu membuka target apa pun hasilnya. */
     private fun typePin(pin: String, target: String) {
         Thread({
+            // Tunggu display benar-benar hidup sebelum menyentuh apa pun. Gestur
+            // yang dikirim saat layar masih tidur dibuang sistem tanpa error.
+            val power = getSystemService(PowerManager::class.java)
+            var waited = 0L
+            while (power?.isInteractive != true && waited < 8_000L) {
+                Thread.sleep(150L)
+                waited += 150L
+            }
+            if (waited > 0L) Thread.sleep(400L)
+            if (power?.isInteractive != true) {
+                Log.w(TAG, "display belum menyala setelah $waited ms")
+            }
+
+            // Minta keyguard ditutup lagi sekarang setelah layar hidup, supaya
+            // bantalan PIN benar-benar muncul.
+            if (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) {
+                Handler(Looper.getMainLooper()).post { requestDismiss() }
+                Thread.sleep(PIN_DELAY_MS)
+            }
+
             val result = runCatching {
                 AutoService.instance?.enterKeyguardPin(pin)
             }.getOrNull()
             val unlocked = result?.unlocked == true
-            val detail = result?.detail ?: "layanan aksesibilitas tidak aktif"
+            val detail = result?.detail
+                ?: "layanan aksesibilitas tidak aktif — aktifkan ulang setelah pembaruan aplikasi"
             Log.i(TAG, "buka kunci PIN: ${if (unlocked) "berhasil" else "gagal"} — $detail")
             saveResult("${if (unlocked) "berhasil" else "gagal"} — $detail")
             Handler(Looper.getMainLooper()).post { openTarget(target) }
         }, "orado-pin").start()
+    }
+
+    /**
+     * Meminta keyguard ditutup. Callback hanya mencatat: target tidak lagi dibuka
+     * dari sini, karena membukanya sebelum PIN selesai diketik akan menutup
+     * WakeActivity dan memindahkan fokus dari bantalan PIN.
+     */
+    private fun requestDismiss() {
+        val keyguard = getSystemService(KeyguardManager::class.java) ?: return
+        runCatching {
+            keyguard.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
+                override fun onDismissSucceeded() {
+                    Log.i(TAG, "keyguard terbuka tanpa PIN")
+                }
+
+                override fun onDismissError() {
+                    Log.i(TAG, "permintaan buka keyguard ditolak sistem")
+                }
+
+                override fun onDismissCancelled() {
+                    Log.i(TAG, "permintaan buka keyguard dibatalkan — PIN tetap diketik")
+                }
+            })
+        }.onFailure { Log.w(TAG, "requestDismissKeyguard: ${it.message}") }
     }
 
     private fun saveResult(text: String) {

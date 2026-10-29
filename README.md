@@ -204,6 +204,15 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 
 ## Riwayat versi
 
+- **1.11** — Memperbaiki **buka PIN yang gagal sejak 1.9**. Sejak 1.9 aplikasi mengunci layar
+  sendiri setelah pendaftaran; akibatnya saat jadwal berikutnya tiba perangkat sedang **tidur**, dan
+  gestur yang dikirim ke display yang belum menyala dibuang sistem tanpa error. Kini `WakeActivity`
+  menunggu `PowerManager.isInteractive` sebelum menyentuh apa pun, permintaan buka keyguard diulang
+  setelah layar hidup (permintaan pertama saat display masih tidur biasanya dibatalkan), dan
+  `AutoService` mengambil wakelock layar sendiri bila display masih mati. Target juga tidak lagi
+  dibuka dari callback `requestDismissKeyguard` yang gagal, karena itu menutup WakeActivity sebelum
+  PIN selesai diketik. Node milik aplikasi ini (panel rekam) kini tidak ikut dicari saat mencari
+  tombol keypad, dan pesan gagal menyebut layanan aksesibilitas yang mati setelah pembaruan.
 - **1.10** — Panel rekam kini **bisa digeser**. Seret judul panel (atau ikon `≡`) untuk memindahkannya
   karena panel mengambang sering menutupi bidang yang akan diklik di ORADO. Posisi dihitung dari
   selisih gerakan jari sehingga panel tidak meloncat, dibatasi agar tetap di dalam layar, dan bertahan
