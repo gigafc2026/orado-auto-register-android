@@ -106,7 +106,13 @@ object Runner {
                             throw IllegalStateException("Aplikasi $targetPackage tidak bisa dibuka")
                         }
                         WakeActivity.launch(appContext, targetPackage)
-                        Thread.sleep(2_000)
+                        // Tunggu jendela ORADO benar-benar di depan, bukan jeda tetap:
+                        // setiap detik tambahan langsung menggeser jam klik.
+                        val ready = runCatching {
+                            service.waitForForeground(targetPackage, 4_000L)
+                        }.getOrDefault(false)
+                        log(if (ready) "jendela ORADO siap" else "jendela ORADO belum terdeteksi — lanjut dengan jeda pendek")
+                        Thread.sleep(if (ready) 400L else 1_200L)
                     }
 
                     val keyguard = appContext.getSystemService(KeyguardManager::class.java)

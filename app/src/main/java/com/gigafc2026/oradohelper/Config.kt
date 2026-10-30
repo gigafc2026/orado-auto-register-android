@@ -45,11 +45,15 @@ class AppConfig {
     var tapDelayMs: Long = 400
 
     /**
-     * Batas keterlambatan pendaftaran dalam detik. Turnamen ORADO biasanya penuh
-     * sekitar 15 detik setelah pendaftaran dibuka, jadi klik hanya dikirim bila
-     * selisih terhadap jadwal belum melewati nilai ini.
+     * Batas keterlambatan pendaftaran dalam detik. Klik tetap dikirim selama
+     * selisih terhadap jadwal belum melewati nilai ini; lebih dari itu pendaftaran
+     * dilewati dan dicatat "terlambat".
+     *
+     * Bawaan 1 menit: membangunkan layar dari kondisi tidur, membuka kunci PIN, dan
+     * memuat ORADO bisa memakan beberapa detik, sehingga batas 2 detik hampir selalu
+     * berakhir "terlambat" walau pendaftaran sebenarnya masih bisa dikirim.
      */
-    var registerToleranceSeconds: Int = 2
+    var registerToleranceSeconds: Int = 60
 
     /**
      * Opsi eksperimental: ketik PIN kunci layar lewat aksesibilitas sebelum ORADO
@@ -79,7 +83,7 @@ class AppConfig {
         const val FLOW_REGISTER = "flow_register"
 
         /** Naikkan bila semantik penyimpanan berubah; dipakai untuk migrasi nilai lama. */
-        const val CONFIG_VERSION = 2
+        const val CONFIG_VERSION = 3
     }
 }
 
@@ -213,12 +217,16 @@ object Store {
         val config = AppConfig()
         config.targetPackage = json.optString("targetPackage", "id.co.orado")
         config.tapDelayMs = json.optLong("tapDelayMs", 400)
-        // Versi 1.4 memakai toleransi 2 detik karena turnamen penuh ±15 detik setelah
-        // dibuka. Berkas dari versi lama masih menyimpan toleransi lama (5 detik),
-        // jadi nilainya hanya dipercaya bila berkas sudah ditulis versi terbaru.
+        // Berkas lama menyimpan toleransi 2 detik yang hampir selalu berakhir
+        // "terlambat" karena buka kunci + memuat ORADO butuh beberapa detik.
+        // Mulai 1.13 bawaannya 1 menit; nilai lama sengaja tidak dipercaya.
         val configVersion = json.optInt("configVersion", 0)
         config.registerToleranceSeconds =
-            if (configVersion >= AppConfig.CONFIG_VERSION) json.optInt("registerToleranceSeconds", 2) else 2
+            if (configVersion >= AppConfig.CONFIG_VERSION) {
+                json.optInt("registerToleranceSeconds", 60)
+            } else {
+                60
+            }
         config.pinUnlockEnabled = json.optBoolean("pinUnlockEnabled", false)
         config.lockPin = json.optString("lockPin", "").filter { it.isDigit() }
         config.pinLastResult = json.optString("pinLastResult", "")

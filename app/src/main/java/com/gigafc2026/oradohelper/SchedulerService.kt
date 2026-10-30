@@ -26,9 +26,8 @@ import java.util.Locale
  *    ketukan aksesibilitas tidak pernah sampai.
  * 2. Tepat pada jam jadwal (presisi detik), flow "Daftar turnamen" dijalankan.
  * 3. Bila klik pertama baru bisa dikirim lebih dari `registerToleranceSeconds`
- *    (2 detik) setelah jadwal, pendaftaran dibatalkan dan dicatat "terlambat";
- *    tidak ada ketukan yang dikirim. Turnamen ORADO penuh sekitar 15 detik
- *    setelah pendaftaran dibuka, jadi keterlambatan sekecil apa pun mahal.
+ *    (bawaan 1 menit) setelah jadwal, pendaftaran dibatalkan dan dicatat "terlambat";
+ *    tidak ada ketukan yang dikirim.
  *
  * Login tidak dijalankan sama sekali karena sesi ORADO diasumsikan masih aktif.
  */
@@ -45,8 +44,8 @@ class SchedulerService : Service() {
         /** Aplikasi target dibuka 1 menit sebelum jam jadwal. */
         private const val PREWARM_LEAD_MS = 60_000L
 
-        /** Batas umur jadwal lewat untuk dicatat sebagai terlewat (turnamen penuh ±15 dtk). */
-        private const val STALE_AFTER_MS = 15_000L
+        /** Batas umur jadwal lewat untuk masih dicatat sebagai terlewat (setelah toleransi). */
+        private const val MISS_GRACE_MS = 60_000L
 
         /** Batas waktu wakelock layar; dilepas lebih awal setelah pendaftaran selesai. */
         private const val WAKE_TIMEOUT_MS = 240_000L
@@ -94,6 +93,13 @@ class SchedulerService : Service() {
     private var planner: Thread? = null
     private var screenLock: PowerManager.WakeLock? = null
 
+    /**
+     * Wakelock CPU. Tanpa ini thread penjadwal ikut tidur saat layar mati/Doze,
+     * sehingga prewarm 1 menit sebelum jadwal bisa terlewat sama sekali dan
+     * pendaftaran baru dikerjakan setelah jadwal lewat. Dilepas di onDestroy.
+     */
+    private var cpuLock: PowerManager.WakeLock? = null
+
     override fun onCreate() {
         super.onCreate()
         createChannel()
@@ -103,6 +109,7 @@ class SchedulerService : Service() {
         )
         running = true
         alive = true
+        holdCpu()
         planner = Thread({ loop() }, "orado-planner").apply {
             isDaemon = true
             start()
@@ -117,6 +124,7 @@ class SchedulerService : Service() {
         planner = null
         running = false
         releaseWake()
+        releaseCpu()
         super.onDestroy()
     }
 
@@ -223,7 +231,7 @@ class SchedulerService : Service() {
         toleranceMs: Long
     ) {
         val lateMs = now - targetAt
-        if (lateMs > STALE_AFTER_MS) return
+        if (lateMs > toleranceMs + MISS_GRACE_MS) return
 
         markSlot(schedule.id, "${dateFormat.format(Date(targetAt))} ${schedule.timeText()}")
         val entry = RunEntry(
@@ -269,6 +277,25 @@ class SchedulerService : Service() {
         runCatching { screenLock?.takeIf { it.isHeld }?.release() }
             .onFailure { Log.e(TAG, "lepas wakelock: ${it.message}") }
         screenLock = null
+    }
+
+    /** Menahan CPU tetap bangun selama penjadwal berjalan agar jadwal tidak terlewat. */
+    private fun holdCpu() {
+        if (cpuLock?.isHeld == true) return
+        runCatching {
+            val power = getSystemService(PowerManager::class.java)
+            cpuLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OradoAuto:cpu").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+            Log.i(TAG, "wakelock CPU aktif — jadwal tetap diperiksa saat layar mati")
+        }.onFailure { Log.e(TAG, "wakelock cpu: ${it.message}") }
+    }
+
+    private fun releaseCpu() {
+        runCatching { cpuLock?.takeIf { it.isHeld }?.release() }
+            .onFailure { Log.e(TAG, "lepas wakelock cpu: ${it.message}") }
+        cpuLock = null
     }
 
     private fun onRunFinished(entry: RunEntry) {
@@ -321,7 +348,7 @@ class SchedulerService : Service() {
             "Penjadwal Orado",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Mengklik daftar turnamen tepat pada jam jadwal, toleransi 2 detik"
+            description = "Mengklik daftar turnamen tepat pada jam jadwal"
         }
         manager.createNotificationChannel(channel)
     }

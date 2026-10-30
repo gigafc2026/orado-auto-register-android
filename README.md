@@ -204,6 +204,13 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 
 ## Riwayat versi
 
+- **1.13** — Toleransi keterlambatan dinaikkan dari **2 detik menjadi 1 menit** (bawaan baru, dan
+  nilai lama di `config.json` otomatis dimigrasi ke 60 detik). Penyebab klik tidak tepat jadwal juga
+  diperbaiki: penjadwal kini menahan **wakelock CPU** selama berjalan sehingga thread pemeriksa jadwal
+  tidak ikut tidur saat layar mati/Doze — sebelumnya prewarm 1 menit sebelum jadwal bisa terlewat sama
+  sekali, dan Runner lalu jatuh ke jalur "belum dipanaskan" yang menunggu 2 detik tetap plus buka
+  kunci, sehingga klik selalu >2 detik. Jeda tetap itu diganti dengan menunggu jendela ORADO benar-benar
+  di depan. Tidak ada koneksi internet yang dipakai penjadwal; hanya ORADO sendiri yang butuh jaringan.
 - **1.12** — ORADO kini benar-benar **ditutup**, bukan hanya di-minimize. Cara lama (HOME +
   `killBackgroundProcesses`) meninggalkan kartu ORADO di daftar aplikasi terakhir dan sebagian OEM
   mengembalikannya dari cache, jadi hasilnya terlihat seperti “hanya di-back”. Sekarang setelah jeda 15

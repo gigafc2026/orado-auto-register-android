@@ -265,6 +265,23 @@ class AutoService : AccessibilityService() {
         rootInActiveWindow?.packageName?.toString()
     }.getOrNull()
 
+    /**
+     * Menunggu sampai jendela [targetPackage] benar-benar di depan.
+     *
+     * Jeda tetap 2 detik setelah membuka aplikasi membuat klik selalu terlambat
+     * dari jadwal; dengan menunggu jendela siap, klik dikirim begitu aplikasi
+     * tampil (biasanya jauh di bawah 1 detik).
+     */
+    fun waitForForeground(targetPackage: String, timeoutMs: Long): Boolean {
+        var waited = 0L
+        while (waited < timeoutMs) {
+            if (foregroundPackage() == targetPackage) return true
+            Thread.sleep(100L)
+            waited += 100L
+        }
+        return foregroundPackage() == targetPackage
+    }
+
     /** Node tombol "tutup semua" dari semua jendela Recent Apps. */
     private fun clearAllNodes(): List<AccessibilityNodeInfo> {
         val found = mutableListOf<AccessibilityNodeInfo>()
