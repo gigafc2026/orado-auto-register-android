@@ -204,6 +204,12 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 
 ## Riwayat versi
 
+- **1.16** — Perbaikan regresi **PIN salah ketik** yang muncul sejak 1.14: gestur pembangun sentuhan
+  (`primeTouch`) dikirim di tengah layar, tepat di atas baris tombol angka keypad, sehingga satu atau dua
+  digit palsu ikut masuk sebelum PIN diketik. Gestur itu kini hanya dikirim bila bantalan PIN belum tampil
+  dan hanya pada strip status bar (gerakan horizontal tanpa aksi). Pemeriksaan "bantalan sudah diam"
+  dipindah ke luar loop dan penghapusan digit hanya mengeklik node kecil bergaya tombol hapus, sehingga
+  tidak menyentuh tombol angka lain.
 - **1.15** — Pengetikan PIN diperlambat dan dirapikan agar tidak salah masuk: sisa digit dibersihkan lebih
   dulu, tiap ketukan diberi jeda **400 ms**, tombol tidak lagi diketuk ulang buta (penyebab digit ganda),
   dan PIN baru diketik setelah tata letak bantalan berhenti bergeser. Tangkapan layar kini bisa **dihapus**:

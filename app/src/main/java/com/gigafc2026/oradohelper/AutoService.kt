@@ -452,7 +452,11 @@ class AutoService : AccessibilityService() {
         // Sentuhan pertama sesudah layar dinyalakan dari kondisi mati sering dipakai
         // untuk membangunkan panel sentuh, jadi dibuang dulu agar geseran/ketukan
         // sungguhan tidak ikut tertelan.
-        primeTouch()
+        //
+        // Hanya dikirim bila bantalan PIN BELUM tampil. Gestur ini tidak boleh
+        // melintasi area keypad: sentuhan di atas tombol angka akan mengetik digit
+        // palsu sehingga PIN yang terkirim tidak sama dengan PIN di Setelan.
+        if (!hasDigitKey()) primeTouch()
 
         var detail = "keypad PIN tidak ditemukan"
         // Lima percobaan: layar kunci yang sedang memutar musik (Spotify dan
@@ -520,10 +524,12 @@ class AutoService : AccessibilityService() {
         pressKeypadDeleteAll()
         Thread.sleep(200L)
 
+        // Tunggu posisi tombol diam sekali saja sebelum mengetik: menekan saat
+        // animasi bantalan masih berjalan membuat ketukan mendarat di tombol
+        // tetangga. Pemeriksaan di luar loop agar pengetikan tidak tertunda panjang.
+        if (!waitForKeypadSettled()) return false
+
         for ((index, digit) in digits.withIndex()) {
-            // Tunggu posisi tombol diam: menekan saat animasi bantalan masih berjalan
-            // membuat ketukan mendarat di tombol tetangga.
-            if (!waitForKeypadSettled()) return false
             if (!pressKeypadDigit(digit)) return false
             Thread.sleep(if (index == digits.lastIndex) 450L else 400L)
         }
@@ -537,18 +543,19 @@ class AutoService : AccessibilityService() {
      * Menunggu sampai tata letak bantalan PIN tidak berubah lagi. Dipakai sebelum
      * menekan tombol sehingga PIN tidak diketik saat bantalan masih bergeser.
      */
-    private fun waitForKeypadSettled(timeoutMs: Long = 2_500L): Boolean {
-        var signature: String? = null
+    private fun waitForKeypadSettled(timeoutMs: Long = 1_500L): Boolean {
+        var last: Rect? = null
         var waited = 0L
         while (waited < timeoutMs) {
-            val current = keypadNodes(null).joinToString("|") { node ->
-                val bounds = Rect().also { node.getBoundsInScreen(it) }
-                "${node.text}/${node.contentDescription}@${bounds.left},${bounds.top}"
+            val bounds = Rect()
+            val node = keypadNodes("1").firstOrNull()
+            if (node != null) {
+                node.getBoundsInScreen(bounds)
+                if (!bounds.isEmpty && bounds == last) return true
+                last = Rect(bounds)
             }
-            if (current.isNotEmpty() && current == signature) return true
-            signature = current
-            Thread.sleep(120L)
-            waited += 120L
+            Thread.sleep(150L)
+            waited += 150L
         }
         return hasDigitKey()
     }
@@ -558,8 +565,15 @@ class AutoService : AccessibilityService() {
      * tidak mengetik PIN ganda (yang otomatis dianggap salah).
      */
     private fun pressKeypadDeleteAll() {
+        if (!hasDigitKey()) return
         val words = listOf("delete", "hapus", "backspace", "⌫")
+        val size = screenSize()
         val node = keypadNodes(null).firstOrNull { candidate ->
+            val bounds = Rect().also { candidate.getBoundsInScreen(it) }
+            // Tombol hapus adalah satu tombol kecil. Node besar adalah wadah keypad
+            // atau panel; mengekliknya berulang bisa menekan tombol angka lain.
+            if (bounds.isEmpty) return@firstOrNull false
+            if (bounds.width() > size.x * 0.4f || bounds.height() > size.y * 0.12f) return@firstOrNull false
             val text = listOfNotNull(candidate.text, candidate.contentDescription)
                 .joinToString(" ")
                 .lowercase()
@@ -567,7 +581,7 @@ class AutoService : AccessibilityService() {
         } ?: return
         repeat(12) {
             if (!clickNode(node)) return
-            Thread.sleep(60L)
+            Thread.sleep(80L)
         }
     }
 
@@ -611,9 +625,13 @@ class AutoService : AccessibilityService() {
     private fun primeTouch() {
         repeat(2) {
             val size = screenSize()
+            // Hanya di strip status bar (y 0,03) dengan gerakan horizontal, yang
+            // tidak melakukan aksi apa pun. Geseran vertikal di sini akan membuka
+            // panel notifikasi, sedangkan geseran di tengah layar melintasi baris
+            // tombol angka keypad dan mengetik digit palsu.
             val path = Path().apply {
-                moveTo(size.x * 0.46f, size.y * 0.5f)
-                lineTo(size.x * 0.54f, size.y * 0.5f)
+                moveTo(size.x * 0.30f, size.y * 0.03f)
+                lineTo(size.x * 0.36f, size.y * 0.03f)
             }
             runCatching { dispatch(path, 90L) }
             Thread.sleep(180L)
