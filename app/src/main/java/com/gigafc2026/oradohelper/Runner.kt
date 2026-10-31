@@ -16,6 +16,12 @@ import java.util.Locale
  * Aturan waktu: penjadwal memanggil [register] tepat pada jam jadwal. Bila
  * selisih terhadap jadwal sudah melewati `toleranceMs`, tidak ada ketukan yang
  * dikirim dan hasilnya dicatat berstatus "late" agar terlihat di riwayat.
+ *
+ * Setiap eksekusi juga mengambil tangkapan layar (Android 11+) pada titik-titik
+ * penting: sebelum layar dibangunkan, setelah ORADO terbuka, saat layar kunci
+ * masih menutup, tiap langkah pendaftaran, dan beberapa detik setelah daftar.
+ * Gambarnya disimpan di penyimpanan privat aplikasi dan bisa dibuka dari kartu
+ * Riwayat, sehingga jelas di langkah mana eksekusi meleset.
  */
 object Runner {
 
@@ -30,7 +36,11 @@ object Runner {
      */
     private const val POST_REGISTER_WAIT_MS = 15_000L
 
+    /** Jumlah tangkapan layar yang disimpan (sesi lama otomatis dihapus). */
+    private const val KEEP_SHOTS = 10
+
     private val clock = SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault())
+    private val sessionFormat = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
 
     /**
      * @param targetAt epoch millis jam jadwal pendaftaran.
@@ -84,7 +94,20 @@ object Runner {
         busy = true
         Thread {
             val lines = mutableListOf<String>()
-            val log = { message: String -> lines.add("${clock.format(Date())} $message") }
+            val shots = mutableListOf<String>()
+            val log: (String) -> Unit = { message ->
+                lines.add("${clock.format(Date())} $message")
+                Unit
+            }
+            val sessionId = sessionFormat.format(Date())
+            val shot: (String) -> Unit = { label ->
+                val path = runCatching { AutoService.instance?.captureScreen(sessionId, label) }.getOrNull()
+                if (path != null) {
+                    shots.add(path)
+                    lines.add("${clock.format(Date())} tangkapan layar: $label")
+                }
+                Unit
+            }
             var status = "ok"
             var message = ""
 
@@ -94,6 +117,7 @@ object Runner {
                 log("mulai daftar akun \"${account.label}\" ($trigger)")
                 log("jadwal ${clock.format(Date(targetAt))} · mulai ${clock.format(Date(startedAt))} · selisih $late ms")
                 log("login dilewati — sesi ORADO dianggap masih aktif")
+                runCatching { service.pruneShots(KEEP_SHOTS) }
 
                 if (late > toleranceMs) {
                     status = "late"
@@ -101,6 +125,7 @@ object Runner {
                     log("DILEWATI: $message")
                 } else {
                     if (!alreadyPrewarmed) {
+                        shot("00-sebelum-dibangunkan")
                         log("membangunkan layar lalu membuka $targetPackage")
                         if (appContext.packageManager.getLaunchIntentForPackage(targetPackage) == null) {
                             throw IllegalStateException("Aplikasi $targetPackage tidak bisa dibuka")
@@ -113,57 +138,69 @@ object Runner {
                         }.getOrDefault(false)
                         log(if (ready) "jendela ORADO siap" else "jendela ORADO belum terdeteksi — lanjut dengan jeda pendek")
                         Thread.sleep(if (ready) 400L else 1_200L)
+                        shot("01-orado-terbuka")
                     }
 
                     val keyguard = appContext.getSystemService(KeyguardManager::class.java)
-                    if (keyguard?.isKeyguardLocked == true && config.pinUnlockEnabled) {
+                    if (keyguard?.isKeyguardLocked == true) {
                         // Beri kesempatan WakeActivity menyelesaikan pengetikan PIN.
                         // Sejak versi 1.9 layar dikunci aplikasi sendiri setelah
                         // pendaftaran, jadi perangkat biasanya masih tidur saat jadwal
                         // tiba dan display butuh beberapa detik untuk siap.
-                        for (attempt in 0 until 24) {
-                            if (!keyguard.isKeyguardLocked) break
+                        var waited = 0L
+                        while (keyguard.isKeyguardLocked && waited < 6_000L) {
                             Thread.sleep(250L)
+                            waited += 250L
                         }
+                        if (keyguard.isKeyguardLocked) {
+                            log("PERINGATAN: perangkat masih terkunci setelah menunggu $waited ms — buka PIN dicoba lagi sekarang")
+                            shot("02-kunci-masih-tertutup")
+                            retryUnlock(service, config, log, shot)
+                        }
+                        if (!keyguard.isKeyguardLocked) log("layar berhasil dibuka")
                     }
+
                     if (keyguard?.isKeyguardLocked == true) {
-                        val detail = if (keyguard.isDeviceLocked) {
-                            " dengan PIN/pola/sidik jari — ketukan tidak akan sampai ke ORADO"
-                        } else {
-                            " — coba buka kuncinya"
-                        }
-                        log("PERINGATAN: perangkat masih terkunci$detail")
-                    }
-
-                    val lateAfterSettle = System.currentTimeMillis() - targetAt
-                    if (lateAfterSettle > toleranceMs) {
-                        status = "late"
-                        message = "Terlambat $lateAfterSettle ms sebelum klik pertama (batas $toleranceMs ms) — tidak ada klik dikirim"
+                        // Klik tidak akan sampai ke ORADO selama keyguard menutupi layar;
+                        // lebih baik dilaporkan jelas daripada tercatat "berhasil".
+                        status = "error"
+                        message = "Layar tetap terkunci — PIN tidak terbuka"
                         log("DILEWATI: $message")
+                        shot("03-gagal-terkunci")
                     } else {
-                        log("skenario daftar: ${steps.size} langkah")
-                        service.runFlow(account, steps, targetPackage, tapDelayMs) { line -> log(line) }
-                        log("selesai ${clock.format(Date())} (${System.currentTimeMillis() - targetAt} ms setelah jadwal)")
+                        val lateAfterSettle = System.currentTimeMillis() - targetAt
+                        if (lateAfterSettle > toleranceMs) {
+                            status = "late"
+                            message = "Terlambat $lateAfterSettle ms sebelum klik pertama (batas $toleranceMs ms) — tidak ada klik dikirim"
+                            log("DILEWATI: $message")
+                        } else {
+                            log("skenario daftar: ${steps.size} langkah")
+                            service.runFlow(account, steps, targetPackage, tapDelayMs, { line -> log(line) }, shot)
+                            log("selesai ${clock.format(Date())} (${System.currentTimeMillis() - targetAt} ms setelah jadwal)")
+                            shot("20-setelah-langkah-terakhir")
 
-                        // Beri waktu server ORADO mencatat pendaftaran, lalu rapikan
-                        // perangkat: ORADO ditutup dan layar dikunci lagi.
-                        log("menunggu ${POST_REGISTER_WAIT_MS / 1000} detik sebelum menutup ORADO")
-                        Thread.sleep(POST_REGISTER_WAIT_MS)
+                            // Beri waktu server ORADO mencatat pendaftaran, lalu rapikan
+                            // perangkat: ORADO ditutup dan layar dikunci lagi.
+                            log("menunggu ${POST_REGISTER_WAIT_MS / 1000} detik sebelum menutup ORADO")
+                            Thread.sleep(POST_REGISTER_WAIT_MS)
+                            shot("21-hasil-pendaftaran")
 
-                        val close = runCatching { service.closeApp(targetPackage) }.getOrNull()
-                        log(close?.detail ?: "penutupan ORADO tidak bisa dijalankan (layanan aksesibilitas berhenti)")
+                            val close = runCatching { service.closeApp(targetPackage) }.getOrNull()
+                            log(close?.detail ?: "penutupan ORADO tidak bisa dijalankan (layanan aksesibilitas berhenti)")
 
-                        val locked = runCatching { service.lockScreen() }.getOrDefault(false)
-                        log(
-                            if (locked) "layar dikunci kembali"
-                            else "kunci layar otomatis butuh Android 9+ — layar akan mati sesuai timeout"
-                        )
+                            val locked = runCatching { service.lockScreen() }.getOrDefault(false)
+                            log(
+                                if (locked) "layar dikunci kembali"
+                                else "kunci layar otomatis butuh Android 9+ — layar akan mati sesuai timeout"
+                            )
+                        }
                     }
                 }
             } catch (err: Exception) {
                 status = "error"
                 message = err.message ?: "gagal"
                 log("GAGAL: $message")
+                runCatching { shot("99-gagal") }
             } finally {
                 busy = false
             }
@@ -174,12 +211,40 @@ object Runner {
                 startedAt = System.currentTimeMillis(),
                 status = status,
                 message = message,
-                lines = lines
+                lines = lines,
+                shots = shots.toList()
             )
             Store.addRun(appContext, entry)
             onFinish?.invoke(entry)
         }.start()
         return true
+    }
+
+    /**
+     * Percobaan buka PIN pada saat jadwal, ketika upaya saat prewarm (1 menit
+     * lebih awal) gagal — umumnya karena layar kunci sedang menampilkan panel
+     * media (Spotify dan sejenisnya) sehingga bantalan PIN tidak pernah muncul.
+     */
+    private fun retryUnlock(
+        service: AutoService,
+        config: AppConfig,
+        log: (String) -> Unit,
+        shot: (String) -> Unit
+    ): Boolean {
+        if (!config.pinUnlockEnabled) return false
+        val pin = config.lockPin.filter { it.isDigit() }
+        if (pin.isEmpty()) return false
+
+        for (round in 1..2) {
+            val result = runCatching { service.enterKeyguardPin(pin) }.getOrNull()
+            log("buka PIN percobaan $round: ${if (result?.unlocked == true) "berhasil" else "gagal"} — ${result?.detail ?: "layanan aksesibilitas tidak aktif"}")
+            if (result?.unlocked == true) return true
+            // PIN ditolak: mengulang hanya menambah risiko jeda percobaan/penguncian.
+            if (result?.detail?.contains("ditolak") == true) return false
+            shot("04-buka-pin-gagal-$round")
+            Thread.sleep(700L)
+        }
+        return false
     }
 
     private fun report(

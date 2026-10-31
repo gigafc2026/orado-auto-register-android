@@ -116,7 +116,9 @@ data class RunEntry(
     val startedAt: Long,
     val status: String,
     val message: String,
-    val lines: List<String>
+    val lines: List<String>,
+    /** Path relatif tangkapan layar (mis. `shots/20260101-195500/10-langkah-01-tap.jpg`). */
+    val shots: List<String> = emptyList()
 )
 
 object Store {
@@ -211,6 +213,7 @@ object Store {
         put("status", run.status)
         put("message", run.message)
         put("lines", JSONArray(run.lines))
+        put("shots", JSONArray(run.shots))
     }
 
     private fun parse(json: JSONObject): AppConfig {
@@ -303,6 +306,10 @@ object Store {
             o.optJSONArray("lines")?.let { arr ->
                 for (k in 0 until arr.length()) lines.add(arr.getString(k))
             }
+            val shots = mutableListOf<String>()
+            o.optJSONArray("shots")?.let { arr ->
+                for (k in 0 until arr.length()) shots.add(arr.getString(k))
+            }
             config.runs.add(
                 RunEntry(
                     id = o.optString("id"),
@@ -310,6 +317,7 @@ object Store {
                     startedAt = o.optLong("startedAt"),
                     status = o.optString("status"),
                     message = o.optString("message"),
+                    shots = shots,
                     lines = lines
                 )
             )

@@ -204,6 +204,15 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 
 ## Riwayat versi
 
+- **1.14** — Buka kunci PIN dibuat tahan terhadap **panel media di layar kunci** (Spotify yang diputar di
+  latar belakang): bantalan PIN dibuka dengan geseran dari bawah layar, panel media ditutup lebih dulu bila
+  perlu, percobaan dinaikkan menjadi 5 dan diulang dari Runner saat jadwal tiba, digit diberi jeda 200 ms,
+  dan penekanan tombol berulang dihentikan begitu keyguard menampilkan pesan "PIN salah" agar perangkat
+  tidak terkunci sementara. Geseran pembangun sentuhan dipindah dari pojok kiri bawah (zona gestur
+  "kembali") ke tengah layar. Ditambahkan **tangkapan layar otomatis** (Android 11+, butuh
+  `canTakeScreenshot`) pada tiap tahap: sebelum layar dibangunkan, setelah ORADO terbuka, saat kunci gagal
+  dibuka, tiap langkah pendaftaran, dan hasil 15 detik setelah daftar — bisa dibuka dari tombol "Foto" di
+  kartu Riwayat. Jika layar tetap terkunci, status eksekusi kini dilaporkan **gagal**, bukan "berhasil".
 - **1.13** — Toleransi keterlambatan dinaikkan dari **2 detik menjadi 1 menit** (bawaan baru, dan
   nilai lama di `config.json` otomatis dimigrasi ke 60 detik). Penyebab klik tidak tepat jadwal juga
   diperbaiki: penjadwal kini menahan **wakelock CPU** selama berjalan sehingga thread pemeriksa jadwal

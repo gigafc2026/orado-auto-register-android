@@ -139,9 +139,23 @@ class WakeActivity : Activity() {
                 Thread.sleep(PIN_DELAY_MS)
             }
 
-            val result = runCatching {
-                AutoService.instance?.enterKeyguardPin(pin)
-            }.getOrNull()
+            // Dua percobaan: layar kunci yang sedang memutar musik (Spotify di latar
+            // belakang) menampilkan panel media yang menutupi bantalan PIN, dan
+            // panel itu kadang baru tertutup setelah animasinya selesai.
+            var result: AutoService.UnlockResult? = null
+            for (round in 1..2) {
+                val stillLocked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false
+                if (!stillLocked) break
+                if (round > 1) {
+                    Handler(Looper.getMainLooper()).post { requestDismiss() }
+                    Thread.sleep(1_200L)
+                }
+                result = runCatching { AutoService.instance?.enterKeyguardPin(pin) }.getOrNull()
+                if (result?.unlocked == true) break
+                if (result?.detail?.contains("ditolak") == true) break
+                Log.i(TAG, "buka kunci percobaan $round gagal: ${result?.detail}")
+                Thread.sleep(600L)
+            }
             val unlocked = result?.unlocked == true
             val detail = result?.detail
                 ?: "layanan aksesibilitas tidak aktif — aktifkan ulang setelah pembaruan aplikasi"

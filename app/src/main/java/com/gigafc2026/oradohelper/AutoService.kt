@@ -9,6 +9,8 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.annotation.TargetApi
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Point
 import android.graphics.Rect
@@ -19,10 +21,14 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
+import android.view.Display
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
@@ -33,6 +39,9 @@ class AutoService : AccessibilityService() {
 
     companion object {
         private const val TAG = "OradoAuto"
+
+        /** Jarak minimum antar tangkapan layar (batas sistem ±333 ms). */
+        private const val SHOT_GAP_MS = 400L
 
         /** Kata pada tombol konfirmasi keypad keyguard (berbeda antar OEM). */
         private val CONFIRM_WORDS =
@@ -71,6 +80,9 @@ class AutoService : AccessibilityService() {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** Waktu tangkapan layar terakhir; dipakai untuk menjaga jarak antar tangkapan. */
+    private var lastShotAt = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -282,6 +294,83 @@ class AutoService : AccessibilityService() {
         return foregroundPackage() == targetPackage
     }
 
+    // ------------------------------------------------- tangkapan layar
+
+    /**
+     * Menyimpan tangkapan layar ke penyimpanan privat aplikasi, lalu
+     * mengembalikan path relatifnya (mis. `shots/20260101-195500/10-langkah-01-tap.jpg`).
+     *
+     * Membutuhkan `android:canTakeScreenshot="true"` dan Android 11+; bila tidak
+     * tersedia hanya null yang dikembalikan dan eksekusi tetap berjalan.
+     */
+    fun captureScreen(sessionId: String, label: String): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            Log.i(TAG, "tangkapan layar butuh Android 11+ — dilewati")
+            return null
+        }
+        // Google membatasi frekuensi pengambilan; beri jarak antar tangkapan.
+        val gap = System.currentTimeMillis() - lastShotAt
+        if (gap in 1 until SHOT_GAP_MS) Thread.sleep(SHOT_GAP_MS - gap)
+
+        val raw = captureBitmap() ?: return null
+        lastShotAt = System.currentTimeMillis()
+        return runCatching {
+            val width = 720
+            val height = (raw.height * (width.toFloat() / raw.width)).toInt().coerceAtLeast(1)
+            val scaled = if (raw.width > width) Bitmap.createScaledBitmap(raw, width, height, true) else raw
+            val dir = File(filesDir, "shots/$sessionId").apply { mkdirs() }
+            val file = File(dir, "$label.jpg")
+            FileOutputStream(file).use { scaled.compress(Bitmap.CompressFormat.JPEG, 82, it) }
+            if (scaled !== raw) scaled.recycle()
+            raw.recycle()
+            "shots/$sessionId/$label.jpg"
+        }.onFailure { Log.w(TAG, "simpan tangkapan layar: ${it.message}") }.getOrNull()
+    }
+
+    @TargetApi(Build.VERSION_CODES.R)
+    private fun captureBitmap(): Bitmap? {
+        val latch = CountDownLatch(1)
+        var bitmap: Bitmap? = null
+        val executor = Executors.newSingleThreadExecutor()
+        runCatching {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                executor,
+                object : AccessibilityService.TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
+                        bitmap = runCatching {
+                            val buffer = screenshot.hardwareBuffer
+                            val copy = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+                                ?.copy(Bitmap.Config.ARGB_8888, false)
+                            buffer.close()
+                            copy
+                        }.getOrNull()
+                        latch.countDown()
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        Log.w(TAG, "tangkapan layar gagal, kode $errorCode")
+                        latch.countDown()
+                    }
+                }
+            )
+        }.onFailure { Log.w(TAG, "takeScreenshot: ${it.message}") }
+        latch.await(2, TimeUnit.SECONDS)
+        executor.shutdown()
+        return bitmap
+    }
+
+    /** Menyisakan [keep] sesi tangkapan layar terbaru agar penyimpanan tidak penuh. */
+    fun pruneShots(keep: Int = 10) {
+        runCatching {
+            File(filesDir, "shots").listFiles()
+                ?.filter { it.isDirectory }
+                ?.sortedByDescending { it.lastModified() }
+                ?.drop(keep)
+                ?.forEach { it.deleteRecursively() }
+        }
+    }
+
     /** Node tombol "tutup semua" dari semua jendela Recent Apps. */
     private fun clearAllNodes(): List<AccessibilityNodeInfo> {
         val found = mutableListOf<AccessibilityNodeInfo>()
@@ -366,15 +455,18 @@ class AutoService : AccessibilityService() {
         primeTouch()
 
         var detail = "keypad PIN tidak ditemukan"
-        for (attempt in 1..3) {
+        // Lima percobaan: layar kunci yang sedang memutar musik (Spotify dan
+        // sejenisnya di latar belakang) menampilkan panel media yang menelan
+        // geseran pembuka bantalan PIN. Panel itu perlu ditutup lebih dulu, dan
+        // animasinya kadang baru selesai pada percobaan berikutnya.
+        for (attempt in 1..5) {
             if (!keyguard.isKeyguardLocked) return UnlockResult(true, "perangkat terbuka")
 
             if (!hasDigitKey()) {
-                Log.i(TAG, "keypad PIN belum tampil — geser layar kunci (percobaan $attempt)")
-                swipeUpToRevealKeyguard()
-                Thread.sleep(500L)
+                Log.i(TAG, "keypad PIN belum tampil — buka bantalan (percobaan $attempt)")
+                revealKeyguardBouncer(attempt)
                 if (!hasDigitKey()) {
-                    detail = "keypad PIN tidak tampil setelah geseran"
+                    detail = "keypad PIN tidak tampil — layar kunci tertutup panel media/notifikasi"
                     continue
                 }
             }
@@ -382,17 +474,33 @@ class AutoService : AccessibilityService() {
             if (!typeDigits(digits)) {
                 detail = "tombol keypad tidak bisa ditekan (sentuhan ditolak)"
                 Log.w(TAG, "percobaan $attempt: $detail")
-                Thread.sleep(400L)
+                Thread.sleep(600L)
                 continue
             }
 
-            for (i in 0 until 16) {
+            var rejected = false
+            for (i in 0 until 24) {
                 if (!keyguard.isKeyguardLocked) {
                     return UnlockResult(true, "PIN diterima, perangkat terbuka")
                 }
+                if (pinRejected()) {
+                    rejected = true
+                    break
+                }
                 Thread.sleep(250L)
             }
+            if (rejected) {
+                // Berhenti di sini: mengulang PIN salah bisa memicu jeda percobaan
+                // atau penguncian perangkat pada sebagian OEM.
+                detail = "PIN ditolak keyguard — periksa PIN kunci layar di Setelan"
+                Log.w(TAG, detail)
+                break
+            }
             detail = "PIN dikirim tetapi perangkat tetap terkunci"
+            Log.w(TAG, "percobaan $attempt: $detail")
+            // Bersihkan sisa digit yang mungkin belum sempat terkirim sebelum ulang.
+            pressKeypadDeleteAll()
+            Thread.sleep(400L)
         }
 
         return UnlockResult(!keyguard.isKeyguardLocked, detail)
@@ -400,12 +508,37 @@ class AutoService : AccessibilityService() {
 
     private fun typeDigits(digits: String): Boolean {
         for (digit in digits) {
-            if (!pressKeypadDigit(digit)) return false
-            Thread.sleep(150L)
+            if (!pressKeypadDigit(digit)) {
+                // Ketukan pertama setelah layar menyala kadang tertelan; ulangi sekali.
+                Thread.sleep(160L)
+                if (!pressKeypadDigit(digit)) return false
+            }
+            // Jeda lebih longgar: perangkat yang sibuk (mis. memutar musik) sering
+            // melewatkan digit bila tombol ditekan terlalu cepat.
+            Thread.sleep(200L)
         }
         // Sebagian keyguard memakai tombol centang/enter, sebagian membuka otomatis.
         pressKeypadConfirm()
+        Thread.sleep(250L)
         return true
+    }
+
+    /**
+     * Menghapus digit yang sudah terlanjur masuk, supaya percobaan berikutnya
+     * tidak mengetik PIN ganda (yang otomatis dianggap salah).
+     */
+    private fun pressKeypadDeleteAll() {
+        val words = listOf("delete", "hapus", "backspace", "⌫")
+        val node = keypadNodes(null).firstOrNull { candidate ->
+            val text = listOfNotNull(candidate.text, candidate.contentDescription)
+                .joinToString(" ")
+                .lowercase()
+            words.any { text.contains(it) }
+        } ?: return
+        repeat(12) {
+            if (!clickNode(node)) return
+            Thread.sleep(60L)
+        }
     }
 
     private fun hasDigitKey(): Boolean = keypadNodes("1").isNotEmpty()
@@ -449,24 +582,90 @@ class AutoService : AccessibilityService() {
         repeat(2) {
             val size = screenSize()
             val path = Path().apply {
-                moveTo(size.x * 0.02f, size.y * 0.985f)
-                lineTo(size.x * 0.02f, size.y * 0.94f)
+                moveTo(size.x * 0.46f, size.y * 0.5f)
+                lineTo(size.x * 0.54f, size.y * 0.5f)
             }
             runCatching { dispatch(path, 90L) }
             Thread.sleep(180L)
         }
     }
 
-    /** Geser ke atas untuk memunculkan bantalan PIN pada layar kunci. */
-    private fun swipeUpToRevealKeyguard() {
+    /**
+     * Membuka bantalan PIN pada layar kunci.
+     *
+     * Layar kunci yang sedang memutar media (Spotify dan sejenisnya) menampilkan
+     * panel pemutar di bagian tengah/atas, sehingga geseran dari tengah layar
+     * hanya menggeser panel itu dan bantalan PIN tidak pernah muncul — inilah
+     * sebab buka PIN gagal hanya ketika ada musik di latar belakang. Karena itu
+     * geseran dimulai dari bawah layar, dan bila masih gagal panel media ditutup
+     * lebih dulu dengan ketukan di area jam, lalu digeser lagi.
+     */
+    private fun revealKeyguardBouncer(attempt: Int) {
+        when ((attempt - 1) % 3) {
+            0 -> swipeUpFromBottom(0.95, 0.42)
+            1 -> {
+                tapFraction(0.5, 0.30)
+                Thread.sleep(350L)
+                swipeUpFromBottom(0.92, 0.35)
+            }
+            else -> {
+                swipeUpFromBottom(0.90, 0.62)
+                Thread.sleep(300L)
+                swipeUpFromBottom(0.88, 0.28)
+            }
+        }
+        Thread.sleep(450L)
+    }
+
+    private fun swipeUpFromBottom(fromY: Double, toY: Double) {
         val size = screenSize()
         val path = Path().apply {
-            moveTo(size.x * 0.5f, size.y * 0.86f)
-            lineTo(size.x * 0.5f, size.y * 0.26f)
+            moveTo(size.x * 0.5f, size.y * fromY.toFloat())
+            lineTo(size.x * 0.5f, size.y * toY.toFloat())
         }
-        val sent = dispatch(path, 380L)
-        Log.i(TAG, "geser layar kunci terkirim=$sent")
-        Thread.sleep(350L)
+        val sent = dispatch(path, 420L)
+        Log.i(TAG, "geser layar kunci ${fromY}→${toY} terkirim=$sent")
+        Thread.sleep(320L)
+    }
+
+    private fun tapFraction(fx: Double, fy: Double) {
+        val size = screenSize()
+        tapAt((size.x * fx).toFloat(), (size.y * fy).toFloat())
+    }
+
+    /**
+     * Pesan kesalahan PIN pada keyguard ("PIN salah", "coba lagi", dsb.). Dipakai
+     * agar percobaan berulang berhenti sebelum perangkat mengunci sementara.
+     */
+    private fun pinRejected(): Boolean {
+        val words = listOf(
+            "salah", "incorrect", "wrong", "try again", "coba lagi",
+            "tidak valid", "terlalu banyak"
+        )
+        val roots = mutableListOf<AccessibilityNodeInfo>()
+        runCatching { windows }.getOrNull().orEmpty().forEach { window ->
+            val pkg = runCatching { window.root?.packageName?.toString() }.getOrNull().orEmpty()
+            // Hanya pesan dari SystemUI/keyguard, supaya teks aplikasi lain tidak
+            // disangka PIN salah.
+            val system = pkg.contains("systemui", true) || pkg.contains("keyguard", true) ||
+                pkg.contains("lockscreen", true) || pkg == "android"
+            if (!system) return@forEach
+            runCatching { window.root }.getOrNull()?.let { roots.add(it) }
+        }
+        return roots.any { containsAny(it, words, 0) }
+    }
+
+    private fun containsAny(node: AccessibilityNodeInfo, words: List<String>, depth: Int): Boolean {
+        if (depth > 30) return false
+        val text = listOfNotNull(node.text, node.contentDescription)
+            .joinToString(" ")
+            .lowercase()
+        if (text.isNotEmpty() && words.any { text.contains(it) }) return true
+        for (i in 0 until node.childCount) {
+            val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+            if (containsAny(child, words, depth + 1)) return true
+        }
+        return false
     }
 
     private fun pressKeypadDigit(digit: Char): Boolean {
@@ -568,7 +767,8 @@ class AutoService : AccessibilityService() {
         steps: List<Step>,
         targetPackage: String,
         tapDelayMs: Long,
-        log: (String) -> Unit
+        log: (String) -> Unit,
+        shot: ((String) -> Unit)? = null
     ) {
         for ((index, step) in steps.withIndex()) {
             log("  ${index + 1}. ${step.describe()}")
@@ -605,6 +805,9 @@ class AutoService : AccessibilityService() {
 
             step.afterMs?.let { Thread.sleep(it) }
             if (step.type != "wait") Thread.sleep(tapDelayMs)
+            // Tangkapan layar tiap langkah: dari sini terlihat apakah halaman yang
+            // benar sudah terbuka sebelum ketukan berikutnya dikirim.
+            shot?.invoke("10-langkah-%02d-%s".format(index + 1, step.type))
         }
     }
 }

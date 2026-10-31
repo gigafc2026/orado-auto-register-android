@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.TimePickerDialog
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -15,11 +17,13 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -238,6 +242,9 @@ class MainActivity : Activity() {
                 textSize = 12f
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
+            if (run.shots.isNotEmpty()) {
+                row.addView(ghost("Foto ${run.shots.size}") { shotsDialog(run) })
+            }
             row.addView(ghost("Log") {
                 AlertDialog.Builder(this@MainActivity)
                     .setTitle("Log ${run.accountLabel}")
@@ -599,6 +606,68 @@ class MainActivity : Activity() {
         minWidth = 0
         minimumWidth = 0
         setPadding(dp(10), dp(4), dp(10), dp(4))
+    }
+
+    // ------------------------------------------- tangkapan layar pendaftaran
+
+    /**
+     * Menampilkan tangkapan layar yang diambil Runner selama pendaftaran:
+     * sebelum layar dibangunkan, sesudah ORADO terbuka, saat kunci gagal dibuka,
+     * setiap langkah pendaftaran, dan hasil akhirnya.
+     */
+    private fun shotsDialog(run: RunEntry) {
+        val files = run.shots.map { File(filesDir, it) }.filter { it.exists() }
+        if (files.isEmpty()) {
+            toast("Tangkapan layar tidak tersedia (butuh Android 11+ atau sudah dibersihkan)")
+            return
+        }
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+        }
+        layout.addView(small("Diambil otomatis tiap langkah. Ketuk gambar untuk memperbesar."))
+        files.forEach { file ->
+            layout.addView(TextView(this).apply {
+                text = file.nameWithoutExtension
+                setTextColor(textColor)
+                textSize = 12f
+                setPadding(0, dp(10), 0, dp(4))
+            })
+            layout.addView(ImageView(this).apply {
+                setImageBitmap(decodeShot(file, 640))
+                adjustViewBounds = true
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setOnClickListener { showShotFull(file) }
+            })
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Tangkapan layar — ${run.accountLabel}")
+            .setView(ScrollView(this).apply { addView(layout) })
+            .setPositiveButton("Tutup", null)
+            .show()
+    }
+
+    private fun showShotFull(file: File) {
+        val view = ImageView(this).apply {
+            setImageBitmap(decodeShot(file, 1600))
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        AlertDialog.Builder(this)
+            .setTitle(file.nameWithoutExtension)
+            .setView(ScrollView(this).apply { addView(view) })
+            .setPositiveButton("Tutup", null)
+            .show()
+    }
+
+    /** Membaca tangkapan layar dengan penskalaan agar tidak kehabisan memori. */
+    private fun decodeShot(file: File, maxWidth: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / sample > maxWidth) sample *= 2
+        return BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
