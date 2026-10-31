@@ -204,6 +204,12 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 
 ## Riwayat versi
 
+- **1.15** — Pengetikan PIN diperlambat dan dirapikan agar tidak salah masuk: sisa digit dibersihkan lebih
+  dulu, tiap ketukan diberi jeda **400 ms**, tombol tidak lagi diketuk ulang buta (penyebab digit ganda),
+  dan PIN baru diketik setelah tata letak bantalan berhenti bergeser. Tangkapan layar kini bisa **dihapus**:
+  tekan lama satu foto untuk menghapusnya, tombol "Hapus semua" pada dialog foto untuk satu eksekusi,
+  atau "Hapus semua foto" di kartu Riwayat untuk membersihkan seluruh sesi sekaligus — ukuran foto
+  ditampilkan supaya jelas ruang yang dibebaskan.
 - **1.14** — Buka kunci PIN dibuat tahan terhadap **panel media di layar kunci** (Spotify yang diputar di
   latar belakang): bantalan PIN dibuka dengan geseran dari bawah layar, panel media ditutup lebih dulu bila
   perlu, percobaan dinaikkan menjadi 5 dan diulang dari Runner saat jadwal tiba, digit diberi jeda 200 ms,

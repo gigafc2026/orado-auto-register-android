@@ -254,6 +254,9 @@ class MainActivity : Activity() {
             })
             addView(row)
         }
+        if (config.runs.any { it.shots.isNotEmpty() }) {
+            addView(ghost("Hapus semua foto") { confirmDeleteAllShots() })
+        }
     }
 
     private fun settingsCard(): View = card("Setelan").apply {
@@ -618,14 +621,15 @@ class MainActivity : Activity() {
     private fun shotsDialog(run: RunEntry) {
         val files = run.shots.map { File(filesDir, it) }.filter { it.exists() }
         if (files.isEmpty()) {
-            toast("Tangkapan layar tidak tersedia (butuh Android 11+ atau sudah dibersihkan)")
+            toast("Tangkapan layar tidak tersedia (butuh Android 11+ atau sudah dihapus)")
             return
         }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(8), dp(14), dp(8))
         }
-        layout.addView(small("Diambil otomatis tiap langkah. Ketuk gambar untuk memperbesar."))
+        layout.addView(small("Diambil otomatis tiap langkah. Ketuk gambar untuk memperbesar, tekan lama untuk menghapus satu foto."))
+        layout.addView(small("${files.size} foto · ${sizeText(files)}"))
         files.forEach { file ->
             layout.addView(TextView(this).apply {
                 text = file.nameWithoutExtension
@@ -638,13 +642,103 @@ class MainActivity : Activity() {
                 adjustViewBounds = true
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 setOnClickListener { showShotFull(file) }
+                setOnLongClickListener {
+                    confirmDeleteShot(run, file)
+                    true
+                }
             })
         }
         AlertDialog.Builder(this)
             .setTitle("Tangkapan layar — ${run.accountLabel}")
             .setView(ScrollView(this).apply { addView(layout) })
+            .setNeutralButton("Hapus semua") { _, _ -> confirmDeleteRunShots(run) }
             .setPositiveButton("Tutup", null)
             .show()
+    }
+
+    /** Menghapus satu foto setelah konfirmasi, lalu mencabutnya dari riwayat. */
+    private fun confirmDeleteShot(run: RunEntry, file: File) {
+        AlertDialog.Builder(this)
+            .setTitle("Hapus foto ini?")
+            .setMessage("${file.nameWithoutExtension} (${sizeText(listOf(file))})")
+            .setPositiveButton("Hapus") { _, _ ->
+                deleteShotFile(file)
+                val remaining = run.shots.filterNot {
+                    File(filesDir, it).absolutePath == file.absolutePath
+                }
+                Store.updateRunShots(this, run.id, remaining)
+                reloadAndRender()
+                toast("Foto dihapus")
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    /** Menghapus semua foto milik satu eksekusi. */
+    private fun confirmDeleteRunShots(run: RunEntry) {
+        val files = run.shots.map { File(filesDir, it) }.filter { it.exists() }
+        AlertDialog.Builder(this)
+            .setTitle("Hapus ${files.size} foto?")
+            .setMessage(
+                "Tangkapan layar eksekusi ${run.accountLabel} (${sizeText(files)}) akan dihapus. " +
+                    "Log teksnya tetap disimpan."
+            )
+            .setPositiveButton("Hapus semua") { _, _ ->
+                files.forEach { deleteShotFile(it) }
+                Store.updateRunShots(this, run.id, emptyList())
+                reloadAndRender()
+                toast("${files.size} foto dihapus")
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    /** Menghapus seluruh tangkapan layar dari semua sesi, mis. saat penyimpanan menipis. */
+    private fun confirmDeleteAllShots() {
+        val root = File(filesDir, "shots")
+        val files = root.walkTopDown().filter { it.isFile }.toList()
+        AlertDialog.Builder(this)
+            .setTitle("Hapus semua tangkapan layar?")
+            .setMessage(
+                "${files.size} foto dari semua eksekusi (${sizeText(files)}) akan dihapus. " +
+                    "Log teks, jadwal, dan pengaturan tidak terpengaruh."
+            )
+            .setPositiveButton("Hapus semua") { _, _ ->
+                files.forEach { deleteShotFile(it) }
+                config.runs.filter { it.shots.isNotEmpty() }.forEach { run ->
+                    Store.updateRunShots(this, run.id, emptyList())
+                }
+                reloadAndRender()
+                toast("${files.size} foto dihapus")
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun deleteShotFile(file: File) {
+        runCatching { file.delete() }
+        // Folder sesi yang sudah kosong ikut dibuang agar penyimpanan tidak menyisakan
+        // direktori tanpa isi.
+        val parent = file.parentFile
+        if (parent != null && parent != File(filesDir, "shots") && parent.listFiles()?.isEmpty() != false) {
+            runCatching { parent.delete() }
+        }
+    }
+
+    /** Ukuran total foto dalam KB/MB agar jelas berapa ruang yang dibebaskan. */
+    private fun sizeText(files: List<File>): String {
+        val bytes = files.sumOf { it.length() }
+        return if (bytes >= 1024L * 1024L) {
+            String.format(Locale("id", "ID"), "%.1f MB", bytes / 1024.0 / 1024.0)
+        } else {
+            "${(bytes / 1024L).coerceAtLeast(1L)} KB"
+        }
+    }
+
+    /** Memuat ulang config dari penyimpanan sebelum menggambar ulang kartu. */
+    private fun reloadAndRender() {
+        config = Store.load(this)
+        render()
     }
 
     private fun showShotFull(file: File) {

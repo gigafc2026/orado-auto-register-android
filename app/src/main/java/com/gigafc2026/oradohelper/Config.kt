@@ -149,6 +149,15 @@ object Store {
         save(context, config)
     }
 
+    /** Mengganti daftar tangkapan layar satu eksekusi (dipakai saat foto dihapus). */
+    fun updateRunShots(context: Context, runId: String, shots: List<String>) {
+        val config = load(context)
+        val index = config.runs.indexOfFirst { it.id == runId }
+        if (index < 0) return
+        config.runs[index] = config.runs[index].copy(shots = shots)
+        save(context, config)
+    }
+
     fun newId(prefix: String) = "${prefix}_${UUID.randomUUID().toString().take(8)}"
 
     // ---------- JSON ----------

@@ -506,21 +506,51 @@ class AutoService : AccessibilityService() {
         return UnlockResult(!keyguard.isKeyguardLocked, detail)
     }
 
+    /**
+     * Mengetik PIN dengan jeda yang cukup longgar.
+     *
+     * Versi sebelumnya memakai jeda 200 ms dan mengulang ketukan yang sama bila
+     * aksi klik dilaporkan gagal. Dua hal itu membuat PIN salah masuk: pada keyguard
+     * yang sibuk satu digit bisa terlewat, sementara ulangan ketukan bisa membuat
+     * digit yang sama masuk dua kali. Sekarang sisa digit dibersihkan lebih dulu,
+     * setiap ketukan diberi jeda 400 ms, dan ketukan yang gagal tidak diulang buta —
+     * percobaan diulang dari awal dengan field yang sudah bersih.
+     */
     private fun typeDigits(digits: String): Boolean {
-        for (digit in digits) {
-            if (!pressKeypadDigit(digit)) {
-                // Ketukan pertama setelah layar menyala kadang tertelan; ulangi sekali.
-                Thread.sleep(160L)
-                if (!pressKeypadDigit(digit)) return false
-            }
-            // Jeda lebih longgar: perangkat yang sibuk (mis. memutar musik) sering
-            // melewatkan digit bila tombol ditekan terlalu cepat.
-            Thread.sleep(200L)
+        pressKeypadDeleteAll()
+        Thread.sleep(200L)
+
+        for ((index, digit) in digits.withIndex()) {
+            // Tunggu posisi tombol diam: menekan saat animasi bantalan masih berjalan
+            // membuat ketukan mendarat di tombol tetangga.
+            if (!waitForKeypadSettled()) return false
+            if (!pressKeypadDigit(digit)) return false
+            Thread.sleep(if (index == digits.lastIndex) 450L else 400L)
         }
         // Sebagian keyguard memakai tombol centang/enter, sebagian membuka otomatis.
         pressKeypadConfirm()
-        Thread.sleep(250L)
+        Thread.sleep(300L)
         return true
+    }
+
+    /**
+     * Menunggu sampai tata letak bantalan PIN tidak berubah lagi. Dipakai sebelum
+     * menekan tombol sehingga PIN tidak diketik saat bantalan masih bergeser.
+     */
+    private fun waitForKeypadSettled(timeoutMs: Long = 2_500L): Boolean {
+        var signature: String? = null
+        var waited = 0L
+        while (waited < timeoutMs) {
+            val current = keypadNodes(null).joinToString("|") { node ->
+                val bounds = Rect().also { node.getBoundsInScreen(it) }
+                "${node.text}/${node.contentDescription}@${bounds.left},${bounds.top}"
+            }
+            if (current.isNotEmpty() && current == signature) return true
+            signature = current
+            Thread.sleep(120L)
+            waited += 120L
+        }
+        return hasDigitKey()
     }
 
     /**
