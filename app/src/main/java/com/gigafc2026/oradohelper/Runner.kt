@@ -116,6 +116,12 @@ object Runner {
                 val late = startedAt - targetAt
                 log("mulai daftar akun \"${account.label}\" ($trigger)")
                 log("jadwal ${clock.format(Date(targetAt))} · mulai ${clock.format(Date(startedAt))} · selisih $late ms")
+                if (runCatching { service.proximityCovered() }.getOrDefault(false)) {
+                    // Android membuang semua sentuhan saat sensor kedekatan tertutup
+                    // ("Perlindungan dari sentuhan tidak sengaja") — catat supaya
+                    // kegagalan tanpa efek ini tidak tertukar dengan bug aplikasi.
+                    log("PERINGATAN: sensor kedekatan tertutup — Android bisa menahan semua sentuhan; letakkan ponsel menghadap atas tanpa menutup bagian sensor")
+                }
                 log("login dilewati — sesi ORADO dianggap masih aktif")
                 runCatching { service.pruneShots(KEEP_SHOTS) }
 
@@ -133,11 +139,25 @@ object Runner {
                         WakeActivity.launch(appContext, targetPackage)
                         // Tunggu jendela ORADO benar-benar di depan, bukan jeda tetap:
                         // setiap detik tambahan langsung menggeser jam klik.
-                        val ready = runCatching {
+                        var ready = runCatching {
                             service.waitForForeground(targetPackage, 4_000L)
                         }.getOrDefault(false)
-                        log(if (ready) "jendela ORADO siap" else "jendela ORADO belum terdeteksi — lanjut dengan jeda pendek")
-                        Thread.sleep(if (ready) 400L else 1_200L)
+                        if (!ready) {
+                            log("jendela ORADO belum terlihat — membuka ulang dari layanan aksesibilitas")
+                            ready = runCatching {
+                                service.openTargetApp(targetPackage, 3_000L)
+                            }.getOrDefault(false)
+                        }
+                        if (!ready) {
+                            shot("01-orado-tidak-terbuka")
+                            // Skenario berbasis koordinat: menjalankannya tanpa ORADO di
+                            // depan berarti mengetuk aplikasi lain yang kebetulan terbuka.
+                            throw IllegalStateException(
+                                "ORADO tidak terbuka di depan layar — ketukan dibatalkan agar tidak mengenai aplikasi lain"
+                            )
+                        }
+                        log("jendela ORADO siap")
+                        Thread.sleep(400L)
                         shot("01-orado-terbuka")
                     }
 
@@ -168,22 +188,42 @@ object Runner {
                         log("DILEWATI: $message")
                         shot("03-gagal-terkunci")
                     } else {
+                        // Sebelum ketukan pertama, pastikan lagi ORADO yang di depan.
+                        // Bisa saja jendelanya tidak pernah tampil walau pembukaan
+                        // dilaporkan berhasil (perangkat masih terkunci, atau sentuhan
+                        // ditahan sistem saat layar baru bangun).
+                        val targetInFront = runCatching {
+                            service.openTargetApp(targetPackage, 3_000L)
+                        }.getOrDefault(false)
+                        shot(if (targetInFront) "05-orado-siap" else "05-orado-tidak-di-depan")
                         val lateAfterSettle = System.currentTimeMillis() - targetAt
-                        if (lateAfterSettle > toleranceMs) {
+                        if (!targetInFront) {
+                            status = "error"
+                            message = "ORADO tidak berada di depan layar — ketukan dibatalkan agar tidak mengenai aplikasi lain"
+                            log("DIBATALKAN: $message")
+                        } else if (lateAfterSettle > toleranceMs) {
                             status = "late"
                             message = "Terlambat $lateAfterSettle ms sebelum klik pertama (batas $toleranceMs ms) — tidak ada klik dikirim"
                             log("DILEWATI: $message")
                         } else {
                             log("skenario daftar: ${steps.size} langkah")
-                            service.runFlow(account, steps, targetPackage, tapDelayMs, { line -> log(line) }, shot)
+                            val completed = runCatching {
+                                service.runFlow(account, steps, targetPackage, tapDelayMs, { line -> log(line) }, shot)
+                            }.getOrDefault(false)
                             log("selesai ${clock.format(Date())} (${System.currentTimeMillis() - targetAt} ms setelah jadwal)")
-                            shot("20-setelah-langkah-terakhir")
+                            if (completed) {
+                                shot("20-setelah-langkah-terakhir")
 
-                            // Beri waktu server ORADO mencatat pendaftaran, lalu rapikan
-                            // perangkat: ORADO ditutup dan layar dikunci lagi.
-                            log("menunggu ${POST_REGISTER_WAIT_MS / 1000} detik sebelum menutup ORADO")
-                            Thread.sleep(POST_REGISTER_WAIT_MS)
-                            shot("21-hasil-pendaftaran")
+                                // Beri waktu server ORADO mencatat pendaftaran, lalu rapikan
+                                // perangkat: ORADO ditutup dan layar dikunci lagi.
+                                log("menunggu ${POST_REGISTER_WAIT_MS / 1000} detik sebelum menutup ORADO")
+                                Thread.sleep(POST_REGISTER_WAIT_MS)
+                                shot("21-hasil-pendaftaran")
+                            } else {
+                                status = "error"
+                                message = "Langkah pendaftaran dihentikan karena layar berpindah ke aplikasi lain"
+                                log("DIHENTIKAN: $message")
+                            }
 
                             val close = runCatching { service.closeApp(targetPackage) }.getOrNull()
                             log(close?.detail ?: "penutupan ORADO tidak bisa dijalankan (layanan aksesibilitas berhenti)")

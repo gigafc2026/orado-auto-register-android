@@ -14,6 +14,10 @@ import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Point
 import android.graphics.Rect
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -39,6 +43,14 @@ class AutoService : AccessibilityService() {
 
     companion object {
         private const val TAG = "OradoAuto"
+
+        /**
+         * Paket lapisan sistem yang wajar tampil di tengah skenario (keyguard,
+         * dialog izin, peluncur). Selain daftar ini dan paket target, layar
+         * dianggap berpindah ke aplikasi lain.
+         */
+        private val SYSTEM_SURFACES =
+            listOf("systemui", "keyguard", "lockscreen", "launcher", "permission", ".home")
 
         /** Jarak minimum antar tangkapan layar (batas sistem ±333 ms). */
         private const val SHOT_GAP_MS = 400L
@@ -273,7 +285,7 @@ class AutoService : AccessibilityService() {
     }
 
     /** Paket aplikasi yang sedang di depan (launcher bila sudah kembali ke home). */
-    private fun foregroundPackage(): String? = runCatching {
+    fun foregroundPackage(): String? = runCatching {
         rootInActiveWindow?.packageName?.toString()
     }.getOrNull()
 
@@ -292,6 +304,64 @@ class AutoService : AccessibilityService() {
             waited += 100L
         }
         return foregroundPackage() == targetPackage
+    }
+
+    /**
+     * Memastikan [targetPackage] benar-benar tampil di depan sebelum ada ketukan.
+     *
+     * `startActivity` bisa "berhasil" tanpa jendela target pernah muncul: saat
+     * layar baru bangun, perangkat masih terkunci, atau pembukaan latar ditahan
+     * sistem, layar tetap memperlihatkan aplikasi sebelumnya. Ketukan terekam
+     * berbasis koordinat lalu mendarat di aplikasi itu, bukan di ORADO.
+     *
+     * Karena itu pembukaan diulang dari layanan aksesibilitas (yang tidak terkena
+     * pembatasan pembukaan aktivitas latar) dan hasilnya diperiksa lewat paket
+     * jendela aktif, bukan ditebak dengan jeda tetap.
+     */
+    fun openTargetApp(targetPackage: String, timeoutMs: Long): Boolean {
+        if (targetPackage.isEmpty()) return false
+        for (attempt in 1..3) {
+            if (foregroundPackage() == targetPackage) return true
+            if (attempt > 1) {
+                // Layar yang menganggur tidak menerima sentuhan dan jendela target
+                // tidak akan pernah tampil; nyalakan dulu sebelum mencoba lagi.
+                runCatching { wakeScreenForUnlock() }
+                Thread.sleep(350L)
+            }
+            launchApp(targetPackage)
+            val wait = if (attempt == 3) timeoutMs else timeoutMs / 2
+            if (waitForForeground(targetPackage, wait)) return true
+        }
+        return foregroundPackage() == targetPackage
+    }
+
+    /**
+     * true bila sensor kedekatan melaporkan ada yang menutupi bagian atas ponsel.
+     *
+     * Android memakai sensor ini untuk "Perlindungan dari sentuhan tidak sengaja":
+     * selama tertutup, semua sentuhan dibuang sistem — ketukan aksesibilitas
+     * selesai tanpa error tetapi tidak berpengaruh apa pun. Nilainya dicatat di
+     * Riwayat supaya penyebab kegagalan seperti itu terlihat jelas.
+     */
+    fun proximityCovered(): Boolean {
+        val manager = runCatching { getSystemService(SensorManager::class.java) }.getOrNull() ?: return false
+        val sensor = runCatching { manager.getDefaultSensor(Sensor.TYPE_PROXIMITY) }.getOrNull() ?: return false
+        val latch = CountDownLatch(1)
+        var near = false
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val value = event.values.firstOrNull() ?: return
+                val max = if (sensor.maximumRange > 0f) sensor.maximumRange else 1f
+                near = value < max * 0.7f
+                latch.countDown()
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+        runCatching { manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL) }
+        latch.await(400, TimeUnit.MILLISECONDS)
+        runCatching { manager.unregisterListener(listener) }
+        return near
     }
 
     // ------------------------------------------------- tangkapan layar
@@ -817,8 +887,16 @@ class AutoService : AccessibilityService() {
         tapDelayMs: Long,
         log: (String) -> Unit,
         shot: ((String) -> Unit)? = null
-    ) {
+    ): Boolean {
         for ((index, step) in steps.withIndex()) {
+            // Ketukan terekam berbasis koordinat, jadi bila layar sudah berpindah ke
+            // aplikasi lain, langkah berikutnya akan menekan UI aplikasi itu. Berhenti
+            // dan laporkan, bukan melanjutkan skenario di tempat yang salah.
+            val front = foregroundPackage()
+            if (!isFlowSurface(front, targetPackage)) {
+                log("     DIHENTIKAN: \"${front}\" tampil di depan, bukan $targetPackage — ketukan tidak dikirim")
+                return false
+            }
             log("  ${index + 1}. ${step.describe()}")
             try {
                 when (step.type) {
@@ -857,5 +935,18 @@ class AutoService : AccessibilityService() {
             // benar sudah terbuka sebelum ketukan berikutnya dikirim.
             shot?.invoke("10-langkah-%02d-%s".format(index + 1, step.type))
         }
+        return true
+    }
+
+    /**
+     * Boleh menerima ketukan bila yang di depan adalah aplikasi target, aplikasi
+     * ini sendiri, atau lapisan sistem (keyguard, dialog izin, peluncur).
+     */
+    private fun isFlowSurface(front: String?, targetPackage: String): Boolean {
+        if (front.isNullOrEmpty()) return true
+        if (front == targetPackage || front == packageName) return true
+        val lower = front.lowercase()
+        if (lower == "android") return true
+        return SYSTEM_SURFACES.any { lower.contains(it) }
     }
 }

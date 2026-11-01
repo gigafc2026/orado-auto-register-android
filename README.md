@@ -204,6 +204,14 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 
 ## Riwayat versi
 
+- **1.17** — Pembukaan ORADO diverifikasi, bukan diasumsikan. Dulu, bila jendela ORADO tidak pernah
+  muncul (perangkat masih terkunci atau pembukaan latar ditahan sistem), aplikasi hanya memberi jeda
+  pendek lalu tetap mengirim semua langkah terekam — karena langkahnya berbasis koordinat, ketukan
+  mendarat di aplikasi lain yang kebetulan terbuka. Sekarang pembukaan diulang dari layanan
+  aksesibilitas sampai paket ORADO benar-benar menjadi jendela aktif, skenario tidak pernah dijalankan
+  bila ORADO tidak di depan, dan tiap langkah diperiksa lagi agar berhenti begitu layar berpindah
+  aplikasi. Sensor kedekatan juga dibaca dan dicatat, karena "Perlindungan dari sentuhan tidak sengaja"
+  membuat semua sentuhan dibuang sistem tanpa pesan apa pun.
 - **1.16** — Perbaikan regresi **PIN salah ketik** yang muncul sejak 1.14: gestur pembangun sentuhan
   (`primeTouch`) dikirim di tengah layar, tepat di atas baris tombol angka keypad, sehingga satu atau dua
   digit palsu ikut masuk sebelum PIN diketik. Gestur itu kini hanya dikirim bila bantalan PIN belum tampil
