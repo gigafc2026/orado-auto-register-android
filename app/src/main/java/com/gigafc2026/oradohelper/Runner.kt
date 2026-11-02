@@ -46,6 +46,10 @@ object Runner {
      * @param targetAt epoch millis jam jadwal pendaftaran.
      * @param alreadyPrewarmed true bila aplikasi target sudah dibuka penjadwal
      *   beberapa detik sebelumnya, sehingga tidak perlu membuka lagi.
+     * Langkah penutupan ORADO dan kunci layar hanya dijalankan bila seluruh
+     * langkah pendaftaran selesai. Bila alur dihentikan di tengah, ORADO
+     * dibiarkan terbuka supaya penyebabnya masih terlihat di layar.
+     *
      * @return true bila permintaan diterima (flow mulai berjalan atau hasilnya
      *   sudah dicatat); false bila masih ada eksekusi lain atau layanan mati,
      *   sehingga pemanggil bisa mencoba lagi di putaran berikutnya.
@@ -219,20 +223,24 @@ object Runner {
                                 log("menunggu ${POST_REGISTER_WAIT_MS / 1000} detik sebelum menutup ORADO")
                                 Thread.sleep(POST_REGISTER_WAIT_MS)
                                 shot("21-hasil-pendaftaran")
+
+                                val close = runCatching { service.closeApp(targetPackage) }.getOrNull()
+                                log(close?.detail ?: "penutupan ORADO tidak bisa dijalankan (layanan aksesibilitas berhenti)")
+
+                                val locked = runCatching { service.lockScreen() }.getOrDefault(false)
+                                log(
+                                    if (locked) "layar dikunci kembali"
+                                    else "kunci layar otomatis butuh Android 9+ — layar akan mati sesuai timeout"
+                                )
                             } else {
                                 status = "error"
                                 message = "Langkah pendaftaran dihentikan karena layar berpindah ke aplikasi lain"
                                 log("DIHENTIKAN: $message")
+                                // Jangan ditutup: pendaftaran belum selesai. Menutup ORADO
+                                // di sini membuat aplikasi seolah-olah "keluar sendiri" di
+                                // tengah pendaftaran, dan penyebabnya ikut hilang dari layar.
+                                log("ORADO dibiarkan terbuka dan layar tidak dikunci — selesaikan manual sekali, lalu lihat tangkapan layar langkah terakhir")
                             }
-
-                            val close = runCatching { service.closeApp(targetPackage) }.getOrNull()
-                            log(close?.detail ?: "penutupan ORADO tidak bisa dijalankan (layanan aksesibilitas berhenti)")
-
-                            val locked = runCatching { service.lockScreen() }.getOrDefault(false)
-                            log(
-                                if (locked) "layar dikunci kembali"
-                                else "kunci layar otomatis butuh Android 9+ — layar akan mati sesuai timeout"
-                            )
                         }
                     }
                 }

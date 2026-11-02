@@ -204,6 +204,13 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 
 ## Riwayat versi
 
+- **2.1** — Alur pendaftaran tidak lagi tampak "keluar sendiri" di tengah jalan. Penutupan ORADO
+  dan kunci layar dulu dijalankan tanpa memandang hasil langkah, jadi begitu alur dihentikan (mis. satu
+  jendela lain tampil di depan), Recent Apps langsung membuang ORADO padahal pendaftaran belum selesai.
+  Sekarang keduanya hanya berjalan bila seluruh langkah selesai; bila dihentikan, ORADO dibiarkan
+  terbuka, layar tidak dikunci, dan Riwayat menyarankan menyelesaikan manual sekali. Pemeriksaan
+  "aplikasi lain di depan" juga tidak lagi membatalkan pada jendela yang hanya muncul sesaat: ia
+  menunggu sampai 1,6 detik dan mencatat bila jendela ORADO kembali, plus tangkapan layar saat batal.
 - **2.0** — Penutupan ORADO dan kunci layar diverifikasi, bukan diasumsikan. Di Galaxy S20+
   (One UI 5.1, Android 13) penutupan dilaporkan berhasil padahal kartu ORADO masih ada di Recent Apps
   dan layar tidak terkunci. Dua sebabnya: keberhasilan disimpulkan dari "ORADO tidak lagi di depan"

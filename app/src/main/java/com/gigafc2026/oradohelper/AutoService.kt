@@ -1003,9 +1003,24 @@ class AutoService : AccessibilityService() {
             // Ketukan terekam berbasis koordinat, jadi bila layar sudah berpindah ke
             // aplikasi lain, langkah berikutnya akan menekan UI aplikasi itu. Berhenti
             // dan laporkan, bukan melanjutkan skenario di tempat yang salah.
-            val front = foregroundPackage()
+            var front = foregroundPackage()
             if (!isFlowSurface(front, targetPackage)) {
-                log("     DIHENTIKAN: \"${front}\" tampil di depan, bukan $targetPackage — ketukan tidak dikirim")
+                // Jendela lain sering hanya muncul sesaat: animasi perpindahan
+                // halaman, dialog sistem, atau halaman baru yang masih memuat.
+                // Dulu kondisi itu langsung membatalkan alur, sehingga pendaftaran
+                // berhenti di tengah tanpa kesempatan jendela ORADO kembali.
+                for (attempt in 1..4) {
+                    Thread.sleep(400L)
+                    front = foregroundPackage()
+                    if (isFlowSurface(front, targetPackage)) {
+                        log("     layar sesaat menampilkan \"$front\" — dilanjutkan setelah ${attempt * 400} ms")
+                        break
+                    }
+                }
+            }
+            if (!isFlowSurface(front, targetPackage)) {
+                shot?.invoke("10-langkah-%02d-batal".format(index + 1))
+                log("     DIHENTIKAN: \"$front\" tampil di depan, bukan $targetPackage — ketukan tidak dikirim")
                 return false
             }
             log("  ${index + 1}. ${step.describe()}")
