@@ -204,6 +204,13 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 
 ## Riwayat versi
 
+- **2.0** — Penutupan ORADO dan kunci layar diverifikasi, bukan diasumsikan. Di Galaxy S20+
+  (One UI 5.1, Android 13) penutupan dilaporkan berhasil padahal kartu ORADO masih ada di Recent Apps
+  dan layar tidak terkunci. Dua sebabnya: keberhasilan disimpulkan dari "ORADO tidak lagi di depan"
+  (padahal layar hanya kembali ke HOME saat tombol tutup semua meleset), dan wakelock layar-terang dari
+  buka PIN masih dipegang sehingga layar menyala lagi sesudah dikunci. Sekarang kartu ORADO diperiksa
+  langsung di Recent Apps, kartunya digeser keluar bila masih ada, kegagalan dilaporkan apa adanya di
+  riwayat, dan kunci layar diulang sambil menunggu `KeyguardManager` benar-benar melaporkan terkunci.
 - **1.17** — Pembukaan ORADO diverifikasi, bukan diasumsikan. Dulu, bila jendela ORADO tidak pernah
   muncul (perangkat masih terkunci atau pembukaan latar ditahan sistem), aplikasi hanya memberi jeda
   pendek lalu tetap mengirim semua langkah terekam — karena langkahnya berbasis koordinat, ketukan

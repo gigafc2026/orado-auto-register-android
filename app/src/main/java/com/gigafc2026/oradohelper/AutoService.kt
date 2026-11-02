@@ -216,72 +216,143 @@ class AutoService : AccessibilityService() {
     /**
      * Menutup aplikasi target setelah pendaftaran selesai.
      *
-     * Cara utama: **Recent Apps → "Hapus semua"**. Tombol HOME saja tidak cukup —
-     * aplikasi hanya di-minimize dan kartunya tetap menumpuk di Recent Apps, persis
-     * seperti yang terlihat di perangkat. Setelah task ORADO dibuang dari Recent
-     * Apps, sisa proses yang masih di-cache juga dihentikan lewat
-     * `killBackgroundProcesses` (izin normal KILL_BACKGROUND_PROCESSES).
+     * Cara utama: **Recent Apps → "Tutup semua"**. Tombol HOME saja tidak cukup —
+     * aplikasi hanya di-minimize dan kartunya tetap menumpuk di Recent Apps,
+     * persis seperti yang terlihat di perangkat. Setelah kartunya dibuang, sisa
+     * proses yang masih di-cache dihentikan lewat `killBackgroundProcesses`.
      *
-     * Bila perangkat tidak punya Recent Apps/tombol tersebut, jalur lama dipakai:
-     * HOME lalu hentikan proses latar.
+     * Keberhasilan tidak lagi disimpulkan dari "ORADO tidak lagi di depan": di One
+     * UI tombol tutup semua kadang meleset, layar kembali ke HOME, dan hasilnya
+     * dulu tetap dilaporkan "ditutup" padahal kartunya masih ada. Sekarang kartu
+     * ORADO diperiksa langsung di Recent Apps sesudah penutupan, dan bila masih
+     * ada kartunya digeser keluar satu per satu.
      */
     fun closeApp(packageName: String): CloseResult {
-        clearAllFromRecents(packageName)?.let { result ->
-            if (result.closed) {
-                runCatching {
-                    getSystemService(ActivityManager::class.java)?.killBackgroundProcesses(packageName)
-                }
-            }
-            return result
+        if (!performGlobalAction(GLOBAL_ACTION_RECENTS)) {
+            home()
+            Thread.sleep(800L)
+            runCatching { getSystemService(ActivityManager::class.java)?.killBackgroundProcesses(packageName) }
+            return CloseResult(false, "Recent Apps tidak bisa dibuka — ORADO hanya dipindah ke latar belakang")
         }
-
-        home()
-        Thread.sleep(800L)
-        val killed = runCatching {
-            getSystemService(ActivityManager::class.java)?.killBackgroundProcesses(packageName)
-            true
-        }.getOrDefault(false)
-        return if (killed) {
-            CloseResult(
-                true,
-                "ORADO ditutup lewat HOME lalu proses latarnya dihentikan " +
-                    "(tombol \"Hapus semua\" tidak ditemukan di Recent Apps)"
-            )
-        } else {
-            CloseResult(false, "ORADO hanya dipindah ke latar belakang — perangkat menolak penutupan")
-        }
-    }
-
-    /**
-     * Recent Apps → "Hapus semua": menghapus task ORADO dari daftar aplikasi
-     * terakhir, bukan sekadar memindahkannya ke belakang.
-     *
-     * @return hasil bila Recent Apps bisa dibuka, null bila tidak tersedia sama
-     *   sekali sehingga pemanggil memakai jalur HOME + killBackgroundProcesses.
-     */
-    private fun clearAllFromRecents(targetPackage: String): CloseResult? {
-        if (!performGlobalAction(GLOBAL_ACTION_RECENTS)) return null
         Thread.sleep(900L)
 
-        var button = clearAllNodes().firstOrNull()
-        if (button == null) {
+        // 1) Tekan "Tutup semua" / "Hapus semua".
+        var clearAll = clearAllNodes().firstOrNull()
+        if (clearAll == null) {
             // Sebagian OEM menaruh tombol di ujung daftar kartu; geser sekali lalu cari lagi.
             swipe(0.5, 0.72, 0.5, 0.3, 260L)
             Thread.sleep(500L)
-            button = clearAllNodes().firstOrNull()
+            clearAll = clearAllNodes().firstOrNull()
         }
-        if (button == null || !clickNode(button)) {
-            home()
-            Thread.sleep(500L)
-            return null
+        val pressedClearAll = clearAll != null && clickNode(clearAll)
+        Thread.sleep(1_000L)
+
+        // 2) Periksa langsung: kartu ORADO masih ada di daftar?
+        var lingering = targetCardVisible(packageName)
+        var how = if (pressedClearAll) "tombol tutup semua" else "tanpa tombol tutup semua"
+
+        // 3) Bila masih ada, geser kartunya sendiri keluar dari daftar.
+        if (lingering && dismissTargetCard(packageName)) {
+            Thread.sleep(900L)
+            lingering = targetCardVisible(packageName)
+            how = "menggeser kartu ORADO keluar dari Recent Apps"
         }
 
-        Thread.sleep(900L)
-        return if (foregroundPackage() == targetPackage) {
-            CloseResult(false, "tombol \"Hapus semua\" ditekan tetapi ORADO masih di depan")
+        home()
+        Thread.sleep(700L)
+        val stillInFront = foregroundPackage() == packageName
+        runCatching { getSystemService(ActivityManager::class.java)?.killBackgroundProcesses(packageName) }
+        return if (!lingering && !stillInFront) {
+            CloseResult(true, "ORADO ditutup lewat Recent Apps ($how) — sudah tidak ada di daftar")
         } else {
-            CloseResult(true, "ORADO ditutup lewat Recent Apps → \"Hapus semua\"")
+            CloseResult(
+                false,
+                "ORADO BELUM tertutup: kartunya masih ada di Recent Apps setelah $how — " +
+                    "tutup manual sekali agar perilakunya terlihat di riwayat"
+            )
         }
+    }
+
+    /** Label tampilan aplikasi (mis. "Orado") untuk dicari di Recent Apps. */
+    private fun appLabel(targetPackage: String): String = runCatching {
+        val info = packageManager.getApplicationInfo(targetPackage, 0)
+        packageManager.getApplicationLabel(info).toString()
+    }.getOrDefault("").lowercase().trim()
+
+    /** true bila kartu aplikasi target masih terlihat di layar Recent Apps. */
+    private fun targetCardVisible(targetPackage: String): Boolean {
+        val label = appLabel(targetPackage)
+        return recentsRoots().any { containsTargetOrLabel(it, targetPackage, label, 0) }
+    }
+
+    /** Akar pohon tampilan di layar saat ini, tanpa jendela milik aplikasi ini. */
+    private fun recentsRoots(): List<AccessibilityNodeInfo> {
+        val roots = mutableListOf<AccessibilityNodeInfo>()
+        runCatching { windows }.getOrNull().orEmpty().forEach { window ->
+            val root = runCatching { window.root }.getOrNull() ?: return@forEach
+            if (root.packageName?.toString() == packageName) return@forEach
+            roots.add(root)
+        }
+        rootInActiveWindow?.let { if (it.packageName?.toString() != packageName) roots.add(it) }
+        return roots
+    }
+
+    private fun containsTargetOrLabel(
+        node: AccessibilityNodeInfo,
+        targetPackage: String,
+        label: String,
+        depth: Int
+    ): Boolean {
+        if (depth > 40) return false
+        if (node.packageName?.toString() == targetPackage) return true
+        if (matchesLabel(node, label)) return true
+        for (i in 0 until node.childCount) {
+            val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+            if (containsTargetOrLabel(child, targetPackage, label, depth + 1)) return true
+        }
+        return false
+    }
+
+    private fun matchesLabel(node: AccessibilityNodeInfo, label: String): Boolean {
+        if (label.isEmpty()) return false
+        return listOfNotNull(node.text, node.contentDescription).any { raw ->
+            val text = raw.toString().lowercase().trim()
+            text == label || text.startsWith(label)
+        }
+    }
+
+    /** Menggeser kartu ORADO keluar dari daftar Recent Apps. */
+    private fun dismissTargetCard(targetPackage: String): Boolean {
+        val label = appLabel(targetPackage)
+        val size = screenSize()
+        for (root in recentsRoots()) {
+            val node = findTargetNode(root, targetPackage, label, 0) ?: continue
+            val bounds = Rect().also { node.getBoundsInScreen(it) }
+            if (bounds.isEmpty) continue
+            val fx = (bounds.exactCenterX() / size.x).toDouble()
+            val fromY = (bounds.exactCenterY() / size.y).toDouble()
+            val toY = (fromY - 0.22).coerceAtLeast(0.03)
+            if (swipe(fx, fromY, fx, toY, 220L)) {
+                Log.i(TAG, "kartu ORADO digeser keluar dari Recent Apps")
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun findTargetNode(
+        node: AccessibilityNodeInfo,
+        targetPackage: String,
+        label: String,
+        depth: Int
+    ): AccessibilityNodeInfo? {
+        if (depth > 40) return null
+        if (node.packageName?.toString() == targetPackage || matchesLabel(node, label)) return node
+        for (i in 0 until node.childCount) {
+            val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+            findTargetNode(child, targetPackage, label, depth + 1)?.let { return it }
+        }
+        return null
     }
 
     /** Paket aplikasi yang sedang di depan (launcher bila sudah kembali ke home). */
@@ -478,10 +549,34 @@ class AutoService : AccessibilityService() {
         }
     }
 
-    /** Mengunci layar kembali. Butuh Android 9+ (GLOBAL_ACTION_LOCK_SCREEN). */
+    /**
+     * Mengunci layar kembali (Android 9+) lalu **memastikan** keyguard benar-benar
+     * aktif.
+     *
+     * Dua hal membuat kunci layar tampak tidak bekerja: wakelock layar-terang dari
+     * buka PIN (layar menyala lagi seketika) dan OEM yang menolak permintaan
+     * pertama. Wakelock dilepas lebih dulu, aksinya diulang hingga tiga kali, dan
+     * hasilnya diperiksa lewat `KeyguardManager`, bukan dari nilai balik aksi.
+     */
     fun lockScreen(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
-        return runCatching { performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) }.getOrDefault(false)
+        releaseWakeLock()
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        var accepted = false
+        repeat(3) {
+            accepted = runCatching {
+                performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+            }.getOrDefault(false) || accepted
+            var waited = 0L
+            while (waited < 1_500L) {
+                Thread.sleep(150L)
+                waited += 150L
+                if (keyguard?.isKeyguardLocked == true) return true
+            }
+        }
+        if (keyguard == null) return accepted
+        Log.w(TAG, "kunci layar tidak aktif setelah 3 percobaan")
+        return false
     }
 
     // ------------------------------------------------------- buka kunci PIN
@@ -664,6 +759,19 @@ class AutoService : AccessibilityService() {
      * siap beberapa detik setelah permintaan bangun. Wakelock sengaja dibiarkan
      * habis sendiri (30 detik) agar layar tidak sempat mati lagi saat PIN diketik.
      */
+    /**
+     * Wakelock layar-terang yang dipakai saat menyalakan display untuk buka PIN.
+     * Harus dilepas sebelum mengunci layar: selama dipegang, layar tetap menyala
+     * sehingga permintaan kunci layar tampak "tidak bekerja" (terlihat di One UI).
+     */
+    private var unlockWakeLock: PowerManager.WakeLock? = null
+
+    /** Melepas wakelock layar-terang dari buka PIN. */
+    fun releaseWakeLock() {
+        runCatching { unlockWakeLock?.takeIf { it.isHeld }?.release() }
+        unlockWakeLock = null
+    }
+
     private fun wakeScreenForUnlock(): Boolean {
         val power = getSystemService(PowerManager::class.java) ?: return true
         if (power.isInteractive) return true
@@ -673,7 +781,10 @@ class AutoService : AccessibilityService() {
             power.newWakeLock(
                 PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
                 "OradoAuto:unlock"
-            ).acquire(30_000L)
+            ).also { lock ->
+                lock.acquire(30_000L)
+                unlockWakeLock = lock
+            }
         }.onFailure { Log.w(TAG, "wakelock buka kunci: ${it.message}") }
 
         var waited = 0L
