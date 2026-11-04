@@ -1,4 +1,4 @@
-# Orado Auto Helper (Android)
+# Orado Metro (Android)
 
 Aplikasi Android pendamping untuk **pendaftaran turnamen otomatis** di aplikasi
 **ORADO — Domino Nasional** (`id.co.orado`), dengan banyak akun dan jadwal waktu per akun.
@@ -32,7 +32,7 @@ ponsel dengan resolusi berbeda.
 
 ### 1. Aktifkan layanan aksesibilitas
 
-Buka aplikasi → kartu **Layanan aksesibilitas** → **Buka Setelan** → pilih *Orado Auto Helper* →
+Buka aplikasi → kartu **Layanan aksesibilitas** → **Buka Setelan** → pilih *Orado Metro* →
 aktifkan. Tanpa ini, tidak ada ketukan yang bisa dijalankan.
 
 ### 2. Tambah akun
@@ -204,6 +204,9 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 
 ## Riwayat versi
 
+- **2.4** — Nama aplikasi diganti menjadi **Orado Metro** (label launcher, nama layanan aksesibilitas,
+  judul notifikasi penjadwal, dan judul README). Package ID tetap `com.gigafc2026.oradohelper`, jadi
+  pembaruan menimpa versi lama tanpa perlu uninstall dan tanpa kehilangan setelan, akun, maupun jadwal.
 - **2.3** — Peringatan "jam perangkat tidak bisa dikoreksi (NTP dan HTTPS tidak terjangkau)" ternyata
   bukan soal jaringan: manifest v2.2 belum memuat izin **`android.permission.INTERNET`**, sehingga
   socket UDP (NTP) dan HTTPS ditolak sistem sebelum sempat keluar. Izinnya kini ditambahkan, dan pesan

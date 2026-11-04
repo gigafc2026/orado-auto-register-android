@@ -79,7 +79,7 @@ class MainActivity : Activity() {
     private fun header(): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         addView(TextView(this@MainActivity).apply {
-            text = "Orado Auto Helper"
+            text = "Orado Metro"
             setTextColor(textColor)
             textSize = 21f
         })

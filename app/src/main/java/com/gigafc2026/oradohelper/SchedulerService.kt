@@ -413,7 +413,7 @@ class SchedulerService : Service() {
             PendingIntent.FLAG_IMMUTABLE
         )
         return Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("Orado Auto Helper")
+            .setContentTitle("Orado Metro")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_menu_recent_history)
             .setContentIntent(openApp)

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Orado Auto Helper</string>
-    <string name="service_label">Orado Auto Helper — otomasi daftar turnamen</string>
+    <string name="app_name">Orado Metro</string>
+    <string name="service_label">Orado Metro — otomasi daftar turnamen</string>
     <string name="accessibility_description">Layanan ini mengetuk layar aplikasi ORADO sesuai skenario pendaftaran turnamen yang Anda rekam sendiri, pada waktu yang Anda tentukan. Login tidak dijalankan oleh layanan ini. Tidak ada data yang dikirim ke mana pun; semua skenario dan akun disimpan di perangkat ini.</string>
 </resources>
