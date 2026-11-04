@@ -82,8 +82,9 @@ class SchedulerService : Service() {
     }
 
     private val slots = HashMap<String, Slot>()
-    private val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-    private val clockFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    // Jadwal, log, dan riwayat selalu memakai WIB, bukan zona waktu perangkat.
+    private val dateFormat = TimeSync.format("yyyy-MM-dd")
+    private val clockFormat = TimeSync.format("HH:mm:ss.SSS")
 
     private var cachedConfig: AppConfig? = null
     private var cachedAt = 0L
@@ -100,6 +101,12 @@ class SchedulerService : Service() {
      */
     private var cpuLock: PowerManager.WakeLock? = null
 
+    /** Pengunci status sinkronisasi jam agar tidak ada dua pengukuran serentak. */
+    private val syncLock = Any()
+    private var syncing = false
+    private var lastSyncAttemptAt = 0L
+    private var lastSyncOkAt = 0L
+
     override fun onCreate() {
         super.onCreate()
         createChannel()
@@ -110,6 +117,9 @@ class SchedulerService : Service() {
         running = true
         alive = true
         holdCpu()
+        // Jam perangkat bisa melenceng belasan detik; koreksi sekali saat penjadwal
+        // hidup supaya prewarm dan ketukan tidak memakai jam yang salah.
+        requestSync("penjadwal mulai")
         planner = Thread({ loop() }, "orado-planner").apply {
             isDaemon = true
             start()
@@ -149,7 +159,7 @@ class SchedulerService : Service() {
 
     private fun tick() {
         val config = currentConfig()
-        val now = System.currentTimeMillis()
+        val now = TimeSync.now()
         val toleranceMs = config.registerToleranceSeconds.coerceIn(1, 60) * 1000L
         pruneSlots(now)
 
@@ -158,6 +168,13 @@ class SchedulerService : Service() {
             val account = config.accounts.firstOrNull { it.id == schedule.accountId && it.enabled } ?: continue
 
             for ((targetAt, dateKey) in candidates(schedule, now)) {
+                // Koreksi jam beberapa menit sebelum jadwal (bawaan 5 menit, bisa
+                // diubah di Setelan). Dilakukan sebelum prewarm agar selisih jam
+                // sekaligus terlihat di Riwayat pendaftaran yang akan berjalan.
+                val syncLeadMs = config.syncLeadSeconds.coerceIn(10, 3_600) * 1000L
+                if (now >= targetAt - syncLeadMs && now < targetAt - 3_000L) {
+                    requestSync("jadwal ${schedule.timeText()}")
+                }
                 if (now < targetAt - PREWARM_LEAD_MS) continue
 
                 val slotKey = "$dateKey ${schedule.timeText()}"
@@ -204,7 +221,7 @@ class SchedulerService : Service() {
     /** Jam jadwal untuk hari ini dan besok, agar jadwal lewat tengah malam tetap tertangani. */
     private fun candidates(schedule: Schedule, now: Long): List<Pair<Long, String>> {
         val out = mutableListOf<Pair<Long, String>>()
-        val cal = Calendar.getInstance()
+        val cal = Calendar.getInstance(TimeSync.zone)
         for (offset in 0..1) {
             cal.timeInMillis = now
             cal.add(Calendar.DAY_OF_YEAR, offset)
@@ -317,6 +334,41 @@ class SchedulerService : Service() {
             Store.save(this, fresh)
             cachedConfig = null
         }.onFailure { Log.e(TAG, "markSlot: ${it.message}") }
+    }
+
+    /**
+     * Meminta koreksi jam di thread terpisah.
+     *
+     * Tidak dijalankan berulang: satu pengukuran berjalan pada satu waktu, hasil
+     * yang masih segar (kurang dari 2 menit) dipakai ulang, dan percobaan yang baru
+     * gagal tidak diulang dalam 15 detik agar jadwal tidak dibanjiri permintaan.
+     */
+    private fun requestSync(reason: String) {
+        synchronized(syncLock) {
+            if (syncing) return
+            val now = TimeSync.now()
+            if (TimeSync.state?.ok == true && now - lastSyncOkAt < 120_000L) return
+            if (now - lastSyncAttemptAt < 15_000L) return
+            lastSyncAttemptAt = now
+            syncing = true
+        }
+        Thread({
+            val result = runCatching { TimeSync.calibrate(reason) }.getOrNull()
+            synchronized(syncLock) {
+                syncing = false
+                if (result?.ok == true) lastSyncOkAt = TimeSync.now()
+            }
+            if (result == null) return@Thread
+            runCatching { TimeSync.saveSummary(this, result) }
+            if (!result.ok) {
+                Log.w(TAG, "sinkronisasi jam gagal: ${result.summary()}")
+                return@Thread
+            }
+            if (kotlin.math.abs(result.offsetMs) > TimeSync.WARN_OFFSET_MS) {
+                Log.w(TAG, "jam perangkat meleset ${result.offsetText()} — dikoreksi dengan ${result.source}")
+            }
+            if (!Runner.busy) setStatus("Jam: ${result.summary()}")
+        }, "orado-timesync").start()
     }
 
     private fun pruneSlots(now: Long) {

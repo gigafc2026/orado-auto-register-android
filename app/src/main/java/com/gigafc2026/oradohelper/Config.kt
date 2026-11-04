@@ -56,6 +56,13 @@ class AppConfig {
     var registerToleranceSeconds: Int = 60
 
     /**
+     * Berapa detik sebelum jam jadwal jam dikoreksi ulang lewat NTP/HTTPS.
+     * Bawaan 300 detik (5 menit): cukup awal untuk ponsel yang baru dibangunkan
+     * dari tidur, tanpa menunggu sampai ketukan pertama harus dikirim.
+     */
+    var syncLeadSeconds: Int = 300
+
+    /**
      * Opsi eksperimental: ketik PIN kunci layar lewat aksesibilitas sebelum ORADO
      * dibuka. Android tidak menyediakan API resmi untuk membuka kunci aman, jadi
      * ini bergantung pada keypad PIN bawaan sistem yang terekspos ke aksesibilitas.
@@ -167,6 +174,7 @@ object Store {
         put("tapDelayMs", config.tapDelayMs)
         put("configVersion", AppConfig.CONFIG_VERSION)
         put("registerToleranceSeconds", config.registerToleranceSeconds)
+        put("syncLeadSeconds", config.syncLeadSeconds)
         put("pinUnlockEnabled", config.pinUnlockEnabled)
         put("lockPin", config.lockPin)
         put("pinLastResult", config.pinLastResult)
@@ -239,6 +247,7 @@ object Store {
             } else {
                 60
             }
+        config.syncLeadSeconds = json.optInt("syncLeadSeconds", 300).coerceIn(10, 3600)
         config.pinUnlockEnabled = json.optBoolean("pinUnlockEnabled", false)
         config.lockPin = json.optString("lockPin", "").filter { it.isDigit() }
         config.pinLastResult = json.optString("pinLastResult", "")

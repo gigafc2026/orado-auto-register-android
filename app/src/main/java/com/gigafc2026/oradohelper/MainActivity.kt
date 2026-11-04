@@ -226,7 +226,7 @@ class MainActivity : Activity() {
         config.runs.take(6).forEach { run ->
             val row = horizontal()
             row.addView(TextView(this@MainActivity).apply {
-                val time = SimpleDateFormat("dd MMM HH:mm", Locale("id", "ID")).format(Date(run.startedAt))
+                val time = TimeSync.format("dd MMM HH:mm", Locale("id", "ID")).format(Date(run.startedAt))
                 text = "$time · ${run.accountLabel}\n" + (when (run.status) {
                     "ok" -> "berhasil"
                     "late" -> run.message
@@ -262,6 +262,18 @@ class MainActivity : Activity() {
     private fun settingsCard(): View = card("Setelan").apply {
         addView(small("Aplikasi target: ${config.targetPackage} · jeda antar langkah ${config.tapDelayMs} ms · toleransi daftar ${config.registerToleranceSeconds} detik"))
         addView(small(pinSummary()))
+        addView(small(timeSummary()))
+        addView(ghost("Sinkronkan jam sekarang") {
+            toast("Mengukur selisih jam...")
+            Thread({
+                val result = TimeSync.calibrate("manual")
+                runCatching { TimeSync.saveSummary(this@MainActivity, result) }
+                runOnUiThread {
+                    toast(result.summary())
+                    render()
+                }
+            }, "orado-sync-manual").start()
+        })
         addView(ghost("Ubah setelan") {
             val layout = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -282,6 +294,16 @@ class MainActivity : Activity() {
             layout.addView(packageInput)
             layout.addView(label("Jeda antar langkah (ms)"))
             layout.addView(delayInput)
+
+            val syncInput = EditText(this@MainActivity).apply {
+                setText(config.syncLeadSeconds.toString())
+                hint = "300"
+                inputType = InputType.TYPE_CLASS_NUMBER
+                setTextColor(textColor)
+            }
+            layout.addView(label("Sinkronisasi jam: berapa detik sebelum jadwal"))
+            layout.addView(syncInput)
+            layout.addView(small("Bawaan 300 detik (5 menit). Jam dikoreksi dari time.google.com / pool.ntp.org; bila UDP 123 diblokir operator, dipakai header Date lewat HTTPS. Semua jadwal memakai WIB (GMT+7). Isi 10 sampai 3600."))
 
             val pinSwitch = android.widget.CheckBox(this@MainActivity).apply {
                 text = "Buka kunci PIN otomatis (eksperimental)"
@@ -304,6 +326,8 @@ class MainActivity : Activity() {
                 .setPositiveButton("Simpan") { _, _ ->
                     config.targetPackage = packageInput.text.toString().ifBlank { "id.co.orado" }
                     config.tapDelayMs = delayInput.text.toString().toLongOrNull() ?: 400L
+                    config.syncLeadSeconds =
+                        (syncInput.text.toString().toIntOrNull() ?: 300).coerceIn(10, 3600)
                     config.pinUnlockEnabled = pinSwitch.isChecked
                     config.lockPin = pinInput.text.toString().filter { it.isDigit() }
                     config.pinLastResult = ""
@@ -313,6 +337,16 @@ class MainActivity : Activity() {
                 .setNegativeButton("Batal", null)
                 .show()
         })
+    }
+
+    /** Ringkasan jam terkoreksi + hasil sinkronisasi terakhir (semua dalam WIB). */
+    private fun timeSummary(): String {
+        val lead = config.syncLeadSeconds
+        val leadText = if (lead % 60 == 0) "${lead / 60} menit" else "$lead detik"
+        val result = TimeSync.savedSummary(this)
+        val now = TimeSync.clockText(TimeSync.now())
+        val state = if (result.isBlank()) "belum pernah disinkronkan" else "terakhir $result"
+        return "Waktu WIB $now · koreksi $leadText sebelum jadwal · $state"
     }
 
     private fun pinSummary(): String {
@@ -333,7 +367,7 @@ class MainActivity : Activity() {
         val started = Runner.register(
             context = this,
             account = account,
-            targetAt = System.currentTimeMillis(),
+            targetAt = TimeSync.now(),
             toleranceMs = config.registerToleranceSeconds * 1000L,
             trigger = trigger,
             alreadyPrewarmed = false
@@ -510,7 +544,7 @@ class MainActivity : Activity() {
         layout.addView(secondInput)
         layout.addView(label("Hari"))
         layout.addView(daysRow)
-        layout.addView(small("Waktu mengikuti zona waktu perangkat hingga detik. Layar dibangunkan dan kunci layar dibuka otomatis 1 menit sebelum jadwal, lalu ORADO dibuka dan tombol daftar diklik tepat pada jam jadwal; lewat ${config.registerToleranceSeconds} detik pendaftaran dilewati. Kunci layar PIN/pola/sidik jari tidak bisa dibuka aplikasi — gunakan kunci \"Geser\" atau buka sendiri sebelum jadwal."))
+        layout.addView(small("Waktu memakai WIB (GMT+7) hingga detik. Layar dibangunkan dan kunci layar dibuka otomatis 1 menit sebelum jadwal, lalu ORADO dibuka dan tombol daftar diklik tepat pada jam jadwal; lewat ${config.registerToleranceSeconds} detik pendaftaran dilewati. Kunci layar PIN/pola/sidik jari tidak bisa dibuka aplikasi — gunakan kunci \"Geser\" atau buka sendiri sebelum jadwal."))
 
         AlertDialog.Builder(this)
             .setTitle("Jadwal baru")

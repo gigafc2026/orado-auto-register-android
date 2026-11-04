@@ -39,8 +39,9 @@ object Runner {
     /** Jumlah tangkapan layar yang disimpan (sesi lama otomatis dihapus). */
     private const val KEEP_SHOTS = 10
 
-    private val clock = SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault())
-    private val sessionFormat = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
+    // Waktu selalu WIB, apa pun zona waktu perangkat.
+    private val clock = TimeSync.format("HH:mm:ss.SSS")
+    private val sessionFormat = TimeSync.format("yyyyMMdd-HHmmss")
 
     /**
      * @param targetAt epoch millis jam jadwal pendaftaran.
@@ -116,10 +117,18 @@ object Runner {
             var message = ""
 
             try {
-                val startedAt = System.currentTimeMillis()
+                val startedAt = TimeSync.now()
                 val late = startedAt - targetAt
                 log("mulai daftar akun \"${account.label}\" ($trigger)")
-                log("jadwal ${clock.format(Date(targetAt))} · mulai ${clock.format(Date(startedAt))} · selisih $late ms")
+                log("jadwal ${clock.format(Date(targetAt))} · mulai ${clock.format(Date(startedAt))} · selisih $late ms (WIB)")
+                val syncState = TimeSync.state
+                log(
+                    when {
+                        syncState == null -> "PERINGATAN: jam belum disinkronkan — memakai jam perangkat apa adanya (WIB)"
+                        syncState.ok -> "jam: ${syncState.summary()}"
+                        else -> "PERINGATAN: ${syncState.summary()} — jadwal tetap WIB, ketepatan detik bisa bergeser"
+                    }
+                )
                 if (runCatching { service.proximityCovered() }.getOrDefault(false)) {
                     // Android membuang semua sentuhan saat sensor kedekatan tertutup
                     // ("Perlindungan dari sentuhan tidak sengaja") — catat supaya
@@ -200,7 +209,7 @@ object Runner {
                             service.openTargetApp(targetPackage, 3_000L)
                         }.getOrDefault(false)
                         shot(if (targetInFront) "05-orado-siap" else "05-orado-tidak-di-depan")
-                        val lateAfterSettle = System.currentTimeMillis() - targetAt
+                        val lateAfterSettle = TimeSync.now() - targetAt
                         if (!targetInFront) {
                             status = "error"
                             message = "ORADO tidak berada di depan layar — ketukan dibatalkan agar tidak mengenai aplikasi lain"
@@ -214,7 +223,7 @@ object Runner {
                             val completed = runCatching {
                                 service.runFlow(account, steps, targetPackage, tapDelayMs, { line -> log(line) }, shot)
                             }.getOrDefault(false)
-                            log("selesai ${clock.format(Date())} (${System.currentTimeMillis() - targetAt} ms setelah jadwal)")
+                            log("selesai ${clock.format(Date(TimeSync.now()))} (${TimeSync.now() - targetAt} ms setelah jadwal)")
                             if (completed) {
                                 shot("20-setelah-langkah-terakhir")
 
@@ -256,7 +265,7 @@ object Runner {
             val entry = RunEntry(
                 id = Store.newId("run"),
                 accountLabel = account.label,
-                startedAt = System.currentTimeMillis(),
+                startedAt = TimeSync.now(),
                 status = status,
                 message = message,
                 lines = lines,
@@ -306,7 +315,7 @@ object Runner {
         val entry = RunEntry(
             id = Store.newId("run"),
             accountLabel = account.label,
-            startedAt = System.currentTimeMillis(),
+            startedAt = TimeSync.now(),
             status = status,
             message = message,
             lines = lines

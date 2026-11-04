@@ -204,6 +204,14 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 
 ## Riwayat versi
 
+- **2.2** — Koreksi jam dan WIB. Sebagian ponsel keluaran 2020 menyimpang belasan detik karena
+  sinkronisasi waktu Android tidak berjalan, sehingga seluruh ketukan ikut bergeser. Sekarang jam
+  dikoreksi dari **NTP** (`time.google.com`, `pool.ntp.org`, `time.cloudflare.com`) dengan cadangan
+  **header `Date` lewat HTTPS** bila UDP 123 diblokir operator — keduanya tanpa biaya. Setelah selisih
+  diketahui, waktu berjalan di atas **jam monoton** (`elapsedRealtime`), jadi jam perangkat yang bergeser
+  sendiri tidak lagi menggeser jadwal. Koreksi berjalan otomatis **5 menit sebelum jadwal** (bisa diubah
+  10–3600 detik di Setelan, ada juga tombol "Sinkronkan jam sekarang"), selisihnya dicatat di Riwayat,
+  dan **semua jadwal, log, serta riwayat memakai WIB (GMT+7)** — tidak lagi mengikuti zona waktu perangkat.
 - **2.1** — Alur pendaftaran tidak lagi tampak "keluar sendiri" di tengah jalan. Penutupan ORADO
   dan kunci layar dulu dijalankan tanpa memandang hasil langkah, jadi begitu alur dihentikan (mis. satu
   jendela lain tampil di depan), Recent Apps langsung membuang ORADO padahal pendaftaran belum selesai.
