@@ -204,6 +204,11 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 
 ## Riwayat versi
 
+- **2.3** — Peringatan "jam perangkat tidak bisa dikoreksi (NTP dan HTTPS tidak terjangkau)" ternyata
+  bukan soal jaringan: manifest v2.2 belum memuat izin **`android.permission.INTERNET`**, sehingga
+  socket UDP (NTP) dan HTTPS ditolak sistem sebelum sempat keluar. Izinnya kini ditambahkan, dan pesan
+  kegagalan menyebut alasan sebenarnya per sumber (mis. `NTP time.google.com: Permission denied`) supaya
+  penyebab seperti ini tidak lagi tersamar sebagai "tidak terjangkau".
 - **2.2** — Koreksi jam dan WIB. Sebagian ponsel keluaran 2020 menyimpang belasan detik karena
   sinkronisasi waktu Android tidak berjalan, sehingga seluruh ketukan ikut bergeser. Sekarang jam
   dikoreksi dari **NTP** (`time.google.com`, `pool.ntp.org`, `time.cloudflare.com`) dengan cadangan

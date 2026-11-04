@@ -147,9 +147,17 @@ object TimeSync {
         var offset: Long? = null
         var source = "-"
         var precisionMs = 0L
+        // Alasan tiap kegagalan dikumpulkan: "tidak terjangkau" saja menyamarkan
+        // penyebab nyata seperti izin INTERNET yang tidak ada atau DNS gagal.
+        val failures = mutableListOf<String>()
 
         for (host in NTP_HOSTS) {
-            val value = runCatching { ntpOffset(host) }.getOrNull() ?: continue
+            val attempt = runCatching { ntpOffset(host) }
+            val value = attempt.getOrNull()
+            if (value == null) {
+                failures.add("NTP $host: ${reasonOf(attempt.exceptionOrNull())}")
+                continue
+            }
             offset = value
             source = "NTP $host"
             precisionMs = 60L
@@ -157,9 +165,15 @@ object TimeSync {
         }
         if (offset == null) {
             for (url in HTTP_URLS) {
-                val value = runCatching { httpOffset(url) }.getOrNull() ?: continue
+                val host = runCatching { URL(url).host }.getOrNull() ?: url
+                val attempt = runCatching { httpOffset(url) }
+                val value = attempt.getOrNull()
+                if (value == null) {
+                    failures.add("HTTPS $host: ${reasonOf(attempt.exceptionOrNull())}")
+                    continue
+                }
                 offset = value
-                source = "HTTPS Date " + (runCatching { URL(url).host }.getOrNull() ?: url)
+                source = "HTTPS Date $host"
                 precisionMs = 1_000L
                 break
             }
@@ -172,7 +186,7 @@ object TimeSync {
                 ok = false,
                 offsetMs = state?.offsetMs ?: 0L,
                 source = "-",
-                detail = "NTP dan HTTPS tidak terjangkau",
+                detail = if (failures.isEmpty()) "tidak ada acuan" else failures.joinToString("; "),
                 measuredAt = wallMid,
                 precisionMs = 0L
             )
@@ -186,6 +200,13 @@ object TimeSync {
         state = result
         Log.i(TAG, "sinkronisasi jam ($reason): ${result.summary()}")
         return result
+    }
+
+    /** Alasan ringkas satu kegagalan jaringan, agar penyebabnya terbaca di Riwayat. */
+    private fun reasonOf(error: Throwable?): String {
+        if (error == null) return "tidak diketahui"
+        val text = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+        return text.replace('\n', ' ').take(90)
     }
 
     // ------------------------------------------------------------------ NTP

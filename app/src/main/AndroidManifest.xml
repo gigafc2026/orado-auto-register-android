@@ -13,6 +13,13 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
 
+    <!--
+        Koreksi jam lewat NTP (UDP 123) dan cadangan HTTPS (lihat TimeSync.kt).
+        Tanpa izin ini setiap pengukuran gagal dengan SecurityException dan
+        aplikasi hanya bisa melaporkan "NTP dan HTTPS tidak terjangkau".
+    -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
