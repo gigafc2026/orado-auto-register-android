@@ -204,6 +204,11 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 
 ## Riwayat versi
 
+- **2.5** — Pendaftaran sering gagal karena Android menampilkan "ponsel Anda sedang dilindungi dari
+  sentuhan tidak sengaja": selama sensor di atas layar tertutup, semua ketukan dibuang sistem. Sensor
+  kedekatan kini dipantau terus-menerus: aplikasi menunggu bagian atas ponsel bebas sebelum menyalakan
+  layar, memeriksa ulang sebelum ketukan pertama, dan memeriksa sebelum setiap langkah ketuk. Bila sensor
+  tetap tertutup, sebabnya dicatat di Riwayat. Sensor yang kotor/rusak tidak memblokir pendaftaran.
 - **2.4** — Nama aplikasi diganti menjadi **Orado Metro** (label launcher, nama layanan aksesibilitas,
   judul notifikasi penjadwal, dan judul README). Package ID tetap `com.gigafc2026.oradohelper`, jadi
   pembaruan menimpa versi lama tanpa perlu uninstall dan tanpa kehilangan setelan, akun, maupun jadwal.

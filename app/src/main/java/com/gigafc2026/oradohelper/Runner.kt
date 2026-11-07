@@ -129,11 +129,16 @@ object Runner {
                         else -> "PERINGATAN: ${syncState.summary()} — jadwal tetap WIB, ketepatan detik bisa bergeser"
                     }
                 )
-                if (runCatching { service.proximityCovered() }.getOrDefault(false)) {
-                    // Android membuang semua sentuhan saat sensor kedekatan tertutup
-                    // ("Perlindungan dari sentuhan tidak sengaja") — catat supaya
-                    // kegagalan tanpa efek ini tidak tertukar dengan bug aplikasi.
-                    log("PERINGATAN: sensor kedekatan tertutup — Android bisa menahan semua sentuhan; letakkan ponsel menghadap atas tanpa menutup bagian sensor")
+                // Perlindungan dari sentuhan tidak sengaja aktif sejak layar dinyalakan
+                // dalam keadaan sensor atas tertutup. Menunggu sensor bebas lebih dulu
+                // membuat ponsel tidak masuk kondisi itu sama sekali; bila tetap
+                // tertutup, pendaftaran diteruskan tetapi sebabnya tercatat jelas.
+                if (!runCatching { service.waitForProximityClear(8_000L, log) }.getOrDefault(true)) {
+                    log(
+                        "PERINGATAN: sensor di atas layar masih tertutup — Android bisa menampilkan "
+                            + "\"ponsel Anda dilindungi dari sentuhan tidak sengaja\" dan membuang semua ketukan; "
+                            + "letakkan ponsel menghadap atas dan jauhkan benda dari bagian atas layar"
+                    )
                 }
                 log("login dilewati — sesi ORADO dianggap masih aktif")
                 runCatching { service.pruneShots(KEEP_SHOTS) }
@@ -209,6 +214,12 @@ object Runner {
                             service.openTargetApp(targetPackage, 3_000L)
                         }.getOrDefault(false)
                         shot(if (targetInFront) "05-orado-siap" else "05-orado-tidak-di-depan")
+                        // Pemeriksaan terakhir sebelum ketukan pertama: layar baru saja
+                        // menyala, dan justru saat itulah Android paling sering menahan
+                        // sentuhan bila ada yang menutupi bagian atas ponsel.
+                        if (targetInFront && !runCatching { service.waitForProximityClear(6_000L, log) }.getOrDefault(true)) {
+                            log("PERINGATAN: sensor di atas layar tertutup lagi — ketukan pertama bisa dibuang sistem")
+                        }
                         val lateAfterSettle = TimeSync.now() - targetAt
                         if (!targetInFront) {
                             status = "error"

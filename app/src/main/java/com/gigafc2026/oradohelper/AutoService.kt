@@ -97,6 +97,7 @@ class AutoService : AccessibilityService() {
     private var lastShotAt = 0L
 
     override fun onServiceConnected() {
+        runCatching { startProximityWatch() }
         super.onServiceConnected()
         instance = this
         Log.i(TAG, "layanan aksesibilitas aktif")
@@ -108,6 +109,7 @@ class AutoService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        runCatching { stopProximityWatch() }
         instance = null
         super.onDestroy()
     }
@@ -406,23 +408,69 @@ class AutoService : AccessibilityService() {
         return foregroundPackage() == targetPackage
     }
 
-    /**
-     * true bila sensor kedekatan melaporkan ada yang menutupi bagian atas ponsel.
-     *
-     * Android memakai sensor ini untuk "Perlindungan dari sentuhan tidak sengaja":
-     * selama tertutup, semua sentuhan dibuang sistem — ketukan aksesibilitas
-     * selesai tanpa error tetapi tidak berpengaruh apa pun. Nilainya dicatat di
-     * Riwayat supaya penyebab kegagalan seperti itu terlihat jelas.
-     */
-    fun proximityCovered(): Boolean {
-        val manager = runCatching { getSystemService(SensorManager::class.java) }.getOrNull() ?: return false
-        val sensor = runCatching { manager.getDefaultSensor(Sensor.TYPE_PROXIMITY) }.getOrNull() ?: return false
-        val latch = CountDownLatch(1)
-        var near = false
+    // ------------------------------------------------- sensor kedekatan
+    //
+    // "Perlindungan dari sentuhan tidak sengaja": bila bagian atas layar tertutup
+    // (saku, tas, ponsel tengkurap, layar terlipat), Android membuang SEMUA sentuhan
+    // selama layar menyala — termasuk ketukan yang dikirim layanan aksesibilitas.
+    // Gestur tetap dilaporkan "selesai" tanpa error, jadi pendaftaran tampak
+    // berjalan padahal tidak ada tombol yang tertekan. Karena itu sensor ini
+    // dipantau terus-menerus dan statusnya dipakai untuk menunggu, bukan sekadar
+    // dicatat.
+
+    private val proximityNear = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val proximityKnown = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var proximitySensor: Sensor? = null
+    private var proximityListener: SensorEventListener? = null
+
+    /** Mulai memantau sensor kedekatan; aman dipanggil berulang. */
+    fun startProximityWatch() {
+        if (proximityListener != null) return
+        val manager = runCatching { getSystemService(SensorManager::class.java) }.getOrNull() ?: return
+        val sensor = runCatching { manager.getDefaultSensor(Sensor.TYPE_PROXIMITY) }.getOrNull() ?: return
+        val max = if (sensor.maximumRange > 0f) sensor.maximumRange else 1f
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
                 val value = event.values.firstOrNull() ?: return
-                val max = if (sensor.maximumRange > 0f) sensor.maximumRange else 1f
+                proximityNear.set(value < max * 0.7f)
+                proximityKnown.set(true)
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+        val registered = runCatching {
+            manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
+        }.getOrDefault(false)
+        if (!registered) return
+        proximitySensor = sensor
+        proximityListener = listener
+        Log.i(TAG, "pemantauan sensor kedekatan aktif (jangkauan $max)")
+    }
+
+    fun stopProximityWatch() {
+        val listener = proximityListener ?: return
+        runCatching { getSystemService(SensorManager::class.java)?.unregisterListener(listener) }
+        proximityListener = null
+        proximitySensor = null
+    }
+
+    /**
+     * true bila ada sesuatu yang menutupi bagian atas ponsel.
+     *
+     * Memakai nilai dari pemantauan berjalan; bila pemantauan belum aktif (mis.
+     * sensor baru terdaftar) dilakukan satu pembacaan langsung. Bila perangkat
+     * tidak punya sensor kedekatan, hasilnya false — jangan menghalangi apa pun.
+     */
+    fun proximityCovered(): Boolean {
+        if (proximityKnown.get()) return proximityNear.get()
+        val manager = runCatching { getSystemService(SensorManager::class.java) }.getOrNull() ?: return false
+        val sensor = runCatching { getDefaultSensorSafe(manager) }.getOrNull() ?: return false
+        val latch = CountDownLatch(1)
+        var near = false
+        val max = if (sensor.maximumRange > 0f) sensor.maximumRange else 1f
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val value = event.values.firstOrNull() ?: return
                 near = value < max * 0.7f
                 latch.countDown()
             }
@@ -433,6 +481,35 @@ class AutoService : AccessibilityService() {
         latch.await(400, TimeUnit.MILLISECONDS)
         runCatching { manager.unregisterListener(listener) }
         return near
+    }
+
+    private fun getDefaultSensorSafe(manager: SensorManager): Sensor? =
+        runCatching { manager.getDefaultSensor(Sensor.TYPE_PROXIMITY) }.getOrNull()
+
+    /**
+     * Menunggu sampai bagian atas ponsel tidak tertutup lagi.
+     *
+     * Dipanggil sebelum layar dinyalakan (mencegah perlindungan aktif sejak awal)
+     * dan sebelum ketukan dikirim. Bila sensor tetap tertutup sampai batas waktu,
+     * hasilnya false: pemanggil mencatat peringatan lalu tetap melanjutkan, supaya
+     * sensor yang kotor/rusak tidak membuat pendaftaran tidak pernah berjalan.
+     *
+     * @return true bila sensor bebas, tidak ada sensor, atau perangkat sudah bebas.
+     */
+    fun waitForProximityClear(maxMs: Long, log: ((String) -> Unit)? = null): Boolean {
+        if (!proximityCovered()) return true
+        startProximityWatch()
+        log?.invoke("sensor di atas layar tertutup — menunggu ponsel tidak tertutup (maks $maxMs ms)")
+        var waited = 0L
+        while (waited < maxMs) {
+            Thread.sleep(250L)
+            waited += 250L
+            if (!proximityCovered()) {
+                log?.invoke("sensor di atas layar bebas setelah $waited ms")
+                return true
+            }
+        }
+        return !proximityCovered()
     }
 
     // ------------------------------------------------- tangkapan layar
@@ -999,6 +1076,7 @@ class AutoService : AccessibilityService() {
         log: (String) -> Unit,
         shot: ((String) -> Unit)? = null
     ): Boolean {
+        var warnedCovered = false
         for ((index, step) in steps.withIndex()) {
             // Ketukan terekam berbasis koordinat, jadi bila layar sudah berpindah ke
             // aplikasi lain, langkah berikutnya akan menekan UI aplikasi itu. Berhenti
@@ -1027,6 +1105,15 @@ class AutoService : AccessibilityService() {
             try {
                 when (step.type) {
                     "tap" -> {
+                        // Benda yang menghalangi sensor di atas layar bisa muncul di
+                        // tengah alur (ponsel dimasukkan saku, layar terlipat). Ketukan
+                        // sesudahnya hilang tanpa error, jadi periksa sebelum menekan.
+                        if (!waitForProximityClear(1_500L, null)) {
+                            if (!warnedCovered) {
+                                warnedCovered = true
+                                log("     sensor di atas layar tertutup — ketukan bisa dibuang sistem (perlindungan sentuhan tidak sengaja)")
+                            }
+                        }
                         if (!tap(step.x ?: 0.5, step.y ?: 0.5)) log("     klik gagal dikirim")
                     }
 
