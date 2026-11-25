@@ -1,5 +1,6 @@
 package com.gigafc2026.oradohelper
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -40,6 +41,16 @@ class SchedulerService : Service() {
 
         /** Putaran pemeriksaan; 100 ms agar klik sedekat mungkin dengan detik jadwal. */
         private const val TICK_MS = 100L
+
+        /**
+         * Putaran saat mode tidur. Tidak ada wakelock yang dipegang, jadi putaran ini
+         * hanya memeriksa jam bila perangkat kebetulan bangun; alarm yang menjadi
+         * penentu kapan jendela aktif berikutnya dimulai.
+         */
+        private const val SLEEP_TICK_MS = 5 * 60_000L
+
+        /** Aksi alarm yang membangunkan penjadwal pada awal jendela aktif. */
+        private const val ACTION_WAKE = "com.gigafc2026.oradohelper.action.WAKE"
 
         /** Aplikasi target dibuka 1 menit sebelum jam jadwal. */
         private const val PREWARM_LEAD_MS = 60_000L
@@ -94,6 +105,21 @@ class SchedulerService : Service() {
     private var planner: Thread? = null
     private var screenLock: PowerManager.WakeLock? = null
 
+    /** Kunci tunggu thread penjadwal; alarm jendela aktif membangunkan lewat [ACTION_WAKE]. */
+    private val sleepLock = Object()
+
+    /** true selama berada di luar jam aktif 08.30–21.30 WIB (mode tidur). */
+    @Volatile
+    private var sleeping = false
+
+    /** true selama jendela aktif berjalan dan wakelock CPU sudah dipegang. */
+    @Volatile
+    private var awake = false
+
+    /** Waktu alarm jendela aktif yang sedang terpasang (0 bila belum ada). */
+    @Volatile
+    private var wakeAlarmAt = 0L
+
     /**
      * Wakelock CPU. Tanpa ini thread penjadwal ikut tidur saat layar mati/Doze,
      * sehingga prewarm 1 menit sebelum jadwal bisa terlewat sama sekali dan
@@ -112,27 +138,41 @@ class SchedulerService : Service() {
         createChannel()
         startForeground(
             NOTIFICATION_ID,
-            buildNotification("Penjadwal aktif — klik daftar turnamen tepat pada jam jadwal")
+            buildNotification(
+                if (ActiveHours.isActive(TimeSync.now())) {
+                    "Penjadwal aktif (${ActiveHours.windowText()})"
+                } else {
+                    "Mode tidur — aktif ${ActiveHours.windowText()}"
+                }
+            )
         )
         running = true
         alive = true
-        holdCpu()
-        // Jam perangkat bisa melenceng belasan detik; koreksi sekali saat penjadwal
-        // hidup supaya prewarm dan ketukan tidak memakai jam yang salah.
-        requestSync("penjadwal mulai")
+        // Wakelock CPU dan koreksi jam sengaja tidak diambil di sini: putaran
+        // penjadwal yang menentukan, karena di luar jam aktif perangkat harus
+        // boleh tidur seperti biasa. Koreksi jam tetap dilakukan sekali saat
+        // jendela aktif benar-benar dimulai.
         planner = Thread({ loop() }, "orado-planner").apply {
             isDaemon = true
             start()
         }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_WAKE) {
+            Log.i(TAG, "alarm jendela aktif — memeriksa ulang jam")
+            synchronized(sleepLock) { sleepLock.notifyAll() }
+        }
+        return START_STICKY
+    }
 
     override fun onDestroy() {
         alive = false
+        synchronized(sleepLock) { sleepLock.notifyAll() }
         planner?.interrupt()
         planner = null
         running = false
+        cancelWakeAlarm()
         releaseWake()
         releaseCpu()
         super.onDestroy()
@@ -145,16 +185,115 @@ class SchedulerService : Service() {
     private fun loop() {
         while (alive) {
             try {
-                tick()
+                if (ActiveHours.isActive(TimeSync.now())) {
+                    wakeUp()
+                    tick()
+                } else {
+                    sleepNow()
+                }
             } catch (err: Exception) {
                 Log.e(TAG, "tick: ${err.message}")
             }
-            try {
-                Thread.sleep(TICK_MS)
-            } catch (ignored: InterruptedException) {
-                break
+            // Tunggu dengan batas waktu, bukan memutar CPU: saat tidur tidak ada
+            // wakelock yang dipegang sehingga ponsel bisa masuk Doze, dan alarm
+            // awal jendela aktif membangunkan thread ini lebih awal.
+            synchronized(sleepLock) {
+                if (!alive) return
+                try {
+                    sleepLock.wait(if (sleeping) SLEEP_TICK_MS else TICK_MS)
+                } catch (ignored: InterruptedException) {
+                    // onDestroy menandai alive = false; periksa di putaran berikutnya.
+                }
             }
         }
+    }
+
+    /**
+     * Di luar 08.30–21.30 WIB: lepas wakelock layar dan CPU, hentikan putaran 100 ms,
+     * lalu pasang alarm pada awal jendela aktif berikutnya. Mode tidur tidak
+     * menghentikan layanan latar depan — cukup melepas penahan daya — supaya
+     * penjadwal bisa bangun sendiri tanpa perlu dibuka pengguna.
+     */
+    private fun sleepNow() {
+        // Jangan lepas penahan daya saat pendaftaran masih berjalan; putaran
+        // berikutnya akan mengulang pemeriksaan setelah Runner selesai.
+        if (Runner.busy) return
+
+        val entering = !sleeping
+        sleeping = true
+        awake = false
+        releaseWake()
+        releaseCpu()
+
+        if (entering) {
+            val resume = ActiveHours.nextStartText(TimeSync.now())
+            setStatus("Mode tidur — hemat baterai, aktif lagi $resume")
+            Log.i(TAG, "mode tidur: di luar ${ActiveHours.windowText()}, aktif lagi $resume")
+        }
+        scheduleWakeAlarm()
+    }
+
+    /** Kembali ke dalam jendela aktif: ambil lagi wakelock CPU dan koreksi jam. */
+    private fun wakeUp() {
+        if (awake) return
+
+        awake = true
+        sleeping = false
+        cancelWakeAlarm()
+        holdCpu()
+        setStatus("Penjadwal aktif (${ActiveHours.windowText()})")
+        Log.i(TAG, "mode aktif: ${ActiveHours.windowText()}")
+        // Jam perangkat bisa melenceng belasan detik; koreksi sekali saat jendela
+        // aktif dimulai supaya prewarm dan ketukan tidak memakai jam yang salah.
+        requestSync("jendela aktif")
+    }
+
+    /** Alarm pada awal jendela aktif berikutnya; sekaligus jaring pengaman bila layanan mati. */
+    private fun scheduleWakeAlarm() {
+        val now = TimeSync.now()
+        val startAt = ActiveHours.nextStart(now)
+        val ideal = startAt - ActiveHours.WAKE_LEAD_MS
+        // Di dalam 10 menit sebelum jendela aktif alarm pertama sudah lewat:
+        // pasang alarm kedua tepat pada awal jendela, jangan menggeser alarm
+        // terus-menerus 30 detik ke depan sehingga tidak pernah berbunyi.
+        val triggerAt = if (ideal > now + 30_000L) ideal else startAt
+        if (triggerAt <= now) return
+        // Alarm yang sama tidak perlu dipasang ulang tiap putaran mode tidur.
+        if (wakeAlarmAt == triggerAt) return
+        runCatching {
+            val power = getSystemService(AlarmManager::class.java)
+            val pending = wakePendingIntent()
+            try {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || power.canScheduleExactAlarms()) {
+                    power.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
+                } else {
+                    // Izin alarm presisi tidak diberikan: alarm tetap dikirim, hanya
+                    // bisa tertunda beberapa menit — sebab itu dibangunkan 10 menit lebih awal.
+                    power.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
+                }
+            } catch (err: SecurityException) {
+                power.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
+            }
+            wakeAlarmAt = triggerAt
+            Log.i(TAG, "alarm jendela aktif dipasang ${TimeSync.clockText(triggerAt)}")
+        }.onFailure { Log.e(TAG, "alarm jendela aktif: ${it.message}") }
+    }
+
+    private fun cancelWakeAlarm() {
+        wakeAlarmAt = 0L
+        runCatching {
+            getSystemService(AlarmManager::class.java)?.cancel(wakePendingIntent())
+        }.onFailure { Log.e(TAG, "batal alarm: ${it.message}") }
+    }
+
+    private fun wakePendingIntent(): PendingIntent {
+        val intent = Intent(this, SchedulerService::class.java).setAction(ACTION_WAKE)
+        return PendingIntent.getForegroundService(
+            this,
+            0,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
     private fun tick() {

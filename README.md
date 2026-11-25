@@ -74,7 +74,10 @@ karena turnamen penuh dalam hitungan detik; tanpa presisi detik, klik bisa menda
 
 ### 5. Nyalakan penjadwal
 
-Kartu **Penjadwal** → **Mulai penjadwal**. Layanan latar depan memantau jadwal **tiap 100 ms**:
+Kartu **Penjadwal** → **Mulai penjadwal**. Layanan latar depan hanya **aktif pukul 08.30–21.30 WIB**;
+di luar jam itu aplikasi masuk **mode tidur otomatis** — wakelock CPU/layar dilepas, pemeriksaan
+jadwal berhenti, dan alarm kecil membangunkan penjadwal 10 menit sebelum 08.30. Di dalam jam aktif
+layanan memantau jadwal **tiap 100 ms**:
 
 | Waktu | Yang terjadi |
 | --- | --- |
@@ -188,8 +191,11 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
   sama tidak mungkin dua-duanya selesai dalam 2 detik, jadi beri jarak minimal satu menit antar akun.
 - **Ketikan di aplikasi non-native** (Flutter/Unity/WebView) bisa ditolak `ACTION_SET_TEXT`; aplikasi
   otomatis mencoba jalur tempel papan klip.
-- **Baterai & izin.** Layanan latar depan dan aksesibilitas memakai daya; sebagian ponsel (Xiaomi,
-  Oppo, Vivo) mematikan aplikasi latar belakang kecuali Anda mengecualikannya dari penghemat baterai.
+- **Baterai & izin.** Di luar **08.30–21.30 WIB** penjadwal otomatis tidur: wakelock CPU/layar dilepas
+  dan putaran 100 ms berhenti, jadi ponsel boleh masuk Doze seperti biasa. Alarm `setExactAndAllowWhileIdle`
+  membangunkan aplikasi 10 menit sebelum jendela aktif (butuh izin alarm presisi di Android 12+; tanpa
+  izin itu alarm tetap dikirim tetapi bisa tertunda beberapa menit). Sebagian ponsel (Xiaomi, Oppo, Vivo)
+  tetap mematikan aplikasi latar belakang kecuali Anda mengecualikannya dari penghemat baterai.
 - **Bukan API resmi.** Semua interaksi meniru manusia mengetuk layar. Periksa ketentuan penggunaan
   ORADO; multi-akun dan otomasi bisa dibatasi pihak platform, dan keputusan memakainya ada di tangan
   Anda.
@@ -204,6 +210,12 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 
 ## Riwayat versi
 
+- **2.6** — Hemat baterai: aplikasi hanya aktif **08.30–21.30 WIB**. Di luar jendela itu penjadwal
+  masuk **mode tidur otomatis** — wakelock CPU (yang dulu dipegang 24 jam sehingga ponsel tidak pernah
+  benar-benar tidur), wakelock layar, dan putaran pemeriksaan 100 ms semuanya dilepas; notifikasi
+  menampilkan kapan aplikasi bangun lagi. Alarm exact/allow-while-idle memasang kebangunan 10 menit
+  sebelum 08.30 supaya keterlambatan Doze tidak memotong jadwal pagi, dan alarm dibatalkan lagi begitu
+  jendela aktif dimulai. Pendaftaran manual lewat tombol **Jalankan** tetap bisa kapan saja.
 - **2.5** — Pendaftaran sering gagal karena Android menampilkan "ponsel Anda sedang dilindungi dari
   sentuhan tidak sengaja": selama sensor di atas layar tertutup, semua ketukan dibuang sistem. Sensor
   kedekatan kini dipantau terus-menerus: aplikasi menunggu bagian atas ponsel bebas sebelum menyalakan

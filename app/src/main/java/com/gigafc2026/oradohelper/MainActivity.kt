@@ -111,8 +111,20 @@ class MainActivity : Activity() {
 
     private fun schedulerCard(): View {
         val active = SchedulerService.running
+        val inWindow = ActiveHours.isActive(TimeSync.now())
         return card("Penjadwal").apply {
             addView(small(if (active) "Berjalan — memantau jadwal tiap detik" else "Berhenti", !active))
+            addView(
+                small(
+                    if (inWindow) {
+                        "Jam aktif ${ActiveHours.windowText()} — penjadwal bangun dan jadwal diklik tepat waktu."
+                    } else {
+                        "Di luar jam aktif — mode tidur otomatis: wakelock dilepas dan pemeriksaan " +
+                            "jadwal berhenti sampai ${ActiveHours.nextStartText(TimeSync.now())}."
+                    },
+                    !inWindow
+                )
+            )
             addView(small("Login tidak dijalankan: sesi ORADO dianggap masih aktif. Pendaftaran diklik tepat pada jam jadwal, toleransi ${config.registerToleranceSeconds} detik — setelah itu dilewati. Setelah daftar, ORADO ditutup 15 detik kemudian lewat Recent Apps → \"Hapus semua\", lalu layar dikunci kembali."))
             val row = horizontal()
             if (active) {
