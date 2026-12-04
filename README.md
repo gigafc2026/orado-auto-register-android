@@ -81,7 +81,7 @@ layanan memantau jadwal **tiap 100 ms**:
 
 | Waktu | Yang terjadi |
 | --- | --- |
-| jadwal − 1 menit | Layar **dibangunkan** (wakelock), kunci layar **ditutup**, lalu ORADO dibuka/dipanaskan agar tidak ada waktu terpakai saat jadwal tiba |
+| jadwal − 3 menit | Layar **dibangunkan** (wakelock), kunci layar **ditutup**, lalu ORADO dibuka/dipanaskan agar tidak ada waktu terpakai saat jadwal tiba |
 | tepat jam:menit:detik jadwal | Flow **Daftar turnamen** dijalankan (pemeriksaan tiap 100 ms) |
 | jadwal + 0…2 detik | Masih dianggap tepat waktu, klik tetap dikirim |
 | lewat 2 detik | Pendaftaran **dibatalkan**, tidak ada klik dikirim, riwayat mencatat “dilewati” |

@@ -289,7 +289,7 @@ object Runner {
     }
 
     /**
-     * Percobaan buka PIN pada saat jadwal, ketika upaya saat prewarm (1 menit
+     * Percobaan buka PIN pada saat jadwal, ketika upaya saat prewarm (3 menit
      * lebih awal) gagal — umumnya karena layar kunci sedang menampilkan panel
      * media (Spotify dan sejenisnya) sehingga bantalan PIN tidak pernah muncul.
      */

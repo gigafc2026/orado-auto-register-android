@@ -13,4 +13,5 @@ captures/
 *.jks
 *.keystore
 keystore.properties
+/keystore/
 logo-preview.png

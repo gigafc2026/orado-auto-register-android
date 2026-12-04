@@ -21,7 +21,7 @@ import java.util.Locale
  * Penjadwal pendaftaran turnamen.
  *
  * Alur:
- * 1. 1 menit sebelum jadwal, layar dibangunkan (wakelock + WakeActivity) dan
+ * 1. 3 menit sebelum jadwal, layar dibangunkan (wakelock + WakeActivity) dan
  *    keyguard ditutup, lalu ORADO dibuka/dipanaskan. Tanpa langkah ini, saat
  *    layar mati atau terkunci Android menahan ORADO di belakang keyguard dan
  *    ketukan aksesibilitas tidak pernah sampai.
@@ -52,14 +52,18 @@ class SchedulerService : Service() {
         /** Aksi alarm yang membangunkan penjadwal pada awal jendela aktif. */
         private const val ACTION_WAKE = "com.gigafc2026.oradohelper.action.WAKE"
 
-        /** Aplikasi target dibuka 1 menit sebelum jam jadwal. */
-        private const val PREWARM_LEAD_MS = 60_000L
+        /** Aplikasi target dibuka 3 menit sebelum jam jadwal. */
+        private const val PREWARM_LEAD_MS = 180_000L
 
         /** Batas umur jadwal lewat untuk masih dicatat sebagai terlewat (setelah toleransi). */
         private const val MISS_GRACE_MS = 60_000L
 
-        /** Batas waktu wakelock layar; dilepas lebih awal setelah pendaftaran selesai. */
-        private const val WAKE_TIMEOUT_MS = 240_000L
+        /**
+         * Batas waktu wakelock layar; dilepas lebih awal setelah pendaftaran selesai.
+         * Harus lebih panjang dari [PREWARM_LEAD_MS] agar layar tidak mati di tengah
+         * pendaftaran yang baru dimulai tepat pada jam jadwal.
+         */
+        private const val WAKE_TIMEOUT_MS = 300_000L
 
         @Volatile
         var running: Boolean = false
@@ -122,7 +126,7 @@ class SchedulerService : Service() {
 
     /**
      * Wakelock CPU. Tanpa ini thread penjadwal ikut tidur saat layar mati/Doze,
-     * sehingga prewarm 1 menit sebelum jadwal bisa terlewat sama sekali dan
+     * sehingga prewarm 3 menit sebelum jadwal bisa terlewat sama sekali dan
      * pendaftaran baru dikerjakan setelah jadwal lewat. Dilepas di onDestroy.
      */
     private var cpuLock: PowerManager.WakeLock? = null
