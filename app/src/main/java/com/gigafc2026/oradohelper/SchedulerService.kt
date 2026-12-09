@@ -21,7 +21,7 @@ import java.util.Locale
  * Penjadwal pendaftaran turnamen.
  *
  * Alur:
- * 1. 3 menit sebelum jadwal, layar dibangunkan (wakelock + WakeActivity) dan
+ * 1. 5 menit sebelum jadwal, layar dibangunkan (wakelock + WakeActivity) dan
  *    keyguard ditutup, lalu ORADO dibuka/dipanaskan. Tanpa langkah ini, saat
  *    layar mati atau terkunci Android menahan ORADO di belakang keyguard dan
  *    ketukan aksesibilitas tidak pernah sampai.
@@ -52,8 +52,8 @@ class SchedulerService : Service() {
         /** Aksi alarm yang membangunkan penjadwal pada awal jendela aktif. */
         private const val ACTION_WAKE = "com.gigafc2026.oradohelper.action.WAKE"
 
-        /** Aplikasi target dibuka 3 menit sebelum jam jadwal. */
-        private const val PREWARM_LEAD_MS = 180_000L
+        /** Aplikasi target dibuka 5 menit sebelum jam jadwal. */
+        private const val PREWARM_LEAD_MS = 300_000L
 
         /** Batas umur jadwal lewat untuk masih dicatat sebagai terlewat (setelah toleransi). */
         private const val MISS_GRACE_MS = 60_000L
@@ -61,9 +61,11 @@ class SchedulerService : Service() {
         /**
          * Batas waktu wakelock layar; dilepas lebih awal setelah pendaftaran selesai.
          * Harus lebih panjang dari [PREWARM_LEAD_MS] agar layar tidak mati di tengah
-         * pendaftaran yang baru dimulai tepat pada jam jadwal.
+         * pendaftaran yang baru dimulai tepat pada jam jadwal. 8 menit = prewarm 5
+         * menit + jendela pendaftaran (toleransi 1 menit) + tunda 15 detik setelah
+         * daftar + sisa waktu untuk membuka kunci layar.
          */
-        private const val WAKE_TIMEOUT_MS = 300_000L
+        private const val WAKE_TIMEOUT_MS = 480_000L
 
         @Volatile
         var running: Boolean = false
@@ -126,7 +128,7 @@ class SchedulerService : Service() {
 
     /**
      * Wakelock CPU. Tanpa ini thread penjadwal ikut tidur saat layar mati/Doze,
-     * sehingga prewarm 3 menit sebelum jadwal bisa terlewat sama sekali dan
+     * sehingga prewarm 5 menit sebelum jadwal bisa terlewat sama sekali dan
      * pendaftaran baru dikerjakan setelah jadwal lewat. Dilepas di onDestroy.
      */
     private var cpuLock: PowerManager.WakeLock? = null
@@ -314,7 +316,12 @@ class SchedulerService : Service() {
                 // Koreksi jam beberapa menit sebelum jadwal (bawaan 5 menit, bisa
                 // diubah di Setelan). Dilakukan sebelum prewarm agar selisih jam
                 // sekaligus terlihat di Riwayat pendaftaran yang akan berjalan.
-                val syncLeadMs = config.syncLeadSeconds.coerceIn(10, 3_600) * 1000L
+                // Nilai di bawah prewarm + 1 menit dinaikkan, supaya koreksi jam
+                // selalu selesai sebelum ORADO dibuka.
+                val syncLeadMs = maxOf(
+                    config.syncLeadSeconds.coerceIn(10, 3_600) * 1000L,
+                    PREWARM_LEAD_MS + 60_000L
+                )
                 if (now >= targetAt - syncLeadMs && now < targetAt - 3_000L) {
                     requestSync("jadwal ${schedule.timeText()}")
                 }

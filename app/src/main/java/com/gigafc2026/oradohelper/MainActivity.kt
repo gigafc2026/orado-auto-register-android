@@ -556,7 +556,7 @@ class MainActivity : Activity() {
         layout.addView(secondInput)
         layout.addView(label("Hari"))
         layout.addView(daysRow)
-        layout.addView(small("Waktu memakai WIB (GMT+7) hingga detik. Layar dibangunkan dan kunci layar dibuka otomatis 3 menit sebelum jadwal, lalu ORADO dibuka dan tombol daftar diklik tepat pada jam jadwal; lewat ${config.registerToleranceSeconds} detik pendaftaran dilewati. Kunci layar PIN/pola/sidik jari tidak bisa dibuka aplikasi — gunakan kunci \"Geser\" atau buka sendiri sebelum jadwal."))
+        layout.addView(small("Waktu memakai WIB (GMT+7) hingga detik. Layar dibangunkan dan kunci layar dibuka otomatis 5 menit sebelum jadwal, lalu ORADO dibuka dan tombol daftar diklik tepat pada jam jadwal; lewat ${config.registerToleranceSeconds} detik pendaftaran dilewati. Kunci layar PIN/pola/sidik jari tidak bisa dibuka aplikasi — gunakan kunci \"Geser\" atau buka sendiri sebelum jadwal."))
 
         AlertDialog.Builder(this)
             .setTitle("Jadwal baru")

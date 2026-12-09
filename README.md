@@ -81,7 +81,7 @@ layanan memantau jadwal **tiap 100 ms**:
 
 | Waktu | Yang terjadi |
 | --- | --- |
-| jadwal − 3 menit | Layar **dibangunkan** (wakelock), kunci layar **ditutup**, lalu ORADO dibuka/dipanaskan agar tidak ada waktu terpakai saat jadwal tiba |
+| jadwal − 5 menit | Layar **dibangunkan** (wakelock), kunci layar **ditutup**, lalu ORADO dibuka/dipanaskan agar tidak ada waktu terpakai saat jadwal tiba |
 | tepat jam:menit:detik jadwal | Flow **Daftar turnamen** dijalankan (pemeriksaan tiap 100 ms) |
 | jadwal + 0…2 detik | Masih dianggap tepat waktu, klik tetap dikirim |
 | lewat 2 detik | Pendaftaran **dibatalkan**, tidak ada klik dikirim, riwayat mencatat “dilewati” |
@@ -210,6 +210,10 @@ dulu — jadwal dan akun di `config.json` ikut terhapus, jadi catat dulu isinya.
 
 ## Riwayat versi
 
+- **2.8** — Prewarm dinaikkan dari 3 menit menjadi **5 menit**: layar dibangunkan dan ORADO dibuka
+  300 detik sebelum jadwal, jadi aplikasi target benar-benar siap saat jam daftar tiba. Wakelock layar
+  ikut diperpanjang ke 8 menit supaya layar tidak mati di tengah pendaftaran, dan koreksi jam selalu
+  dimulai paling lambat 1 menit sebelum prewarm.
 - **2.6** — Hemat baterai: aplikasi hanya aktif **08.30–21.30 WIB**. Di luar jendela itu penjadwal
   masuk **mode tidur otomatis** — wakelock CPU (yang dulu dipegang 24 jam sehingga ponsel tidak pernah
   benar-benar tidur), wakelock layar, dan putaran pemeriksaan 100 ms semuanya dilepas; notifikasi
